@@ -83,7 +83,15 @@ internal class BinderTaskHostDisplayPort(
         check(backend.launchAppOnDisplay(expected.displayId, packageName, expected.displayEpoch)) {
             "Failed to launch $packageName on virtual display ${expected.displayId}."
         }
-        Thread.sleep(450)
+        // Wait briefly for cold-starting OEM apps to draw their first layout on the virtual display.
+        Thread.sleep(500)
+        for (attempt in 0 until 2) {
+            val probe = runCatching { backend.dumpTypedUiTree(expected.displayId, expected.displayEpoch) }.getOrNull()
+            val ready = probe != null && probe.status == UiTreeCodec.Status.Available &&
+                UiTreeSummaryFormatter.format(probe).elementCount > 0
+            if (ready) break
+            Thread.sleep(450)
+        }
         val preview = runCatching { backend.captureTaskHostScreenshot(expected.displayId, expected.displayEpoch) }.getOrNull()
         val fields = linkedMapOf(
             "source" to "app-owned-typed-binder",
@@ -111,6 +119,7 @@ internal class BinderTaskHostDisplayPort(
             "uiTreeStatus" to tree.status.wire,
             "topPackage" to summary.topPackage,
             "nodeCount" to summary.elementCount.toString(),
+            "rawNodeCount" to summary.rawNodeCount.toString(),
             "truncated" to summary.truncated.toString(),
             "uiElements" to summary.text,
             "sourceStatus" to "observed",

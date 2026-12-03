@@ -160,7 +160,12 @@ internal class LinuxSession(
         }
     }
 
-    fun runShell(operation: Operation, command: String, timeoutMillis: Long = 10_000L): ShellResult {
+    fun runShell(
+        operation: Operation,
+        command: String,
+        timeoutMillis: Long = 10_000L,
+        resolvConf: File? = null,
+    ): ShellResult {
         val started = System.nanoTime()
         var owned: LinuxDirectoryLease? = null
         var allocationAttempted = false
@@ -187,7 +192,7 @@ internal class LinuxSession(
                 RootfsTar.privateDirectory(tmp)
                 beforeDemoExecution(owned.directory)
                 val controller = LinuxProcessControl(owned.directory, File(installer.nativeDirectory, "libproot.so"))
-                val argv = shellArgv(root, workspace, tmp, installer.nativeDirectory, installer.runtime.bindings, command)
+                val argv = shellArgv(root, workspace, tmp, installer.nativeDirectory, installer.runtime.bindings, command, resolvConf)
                 val env = demoEnvironment(installer.nativeDirectory, tmp, parentPid, controller.tracerRecord)
                 val remaining = TimeUnit.NANOSECONDS.toMillis(operation.deadline - System.nanoTime())
                 if (remaining <= 0) throw TimeoutException()
@@ -312,12 +317,19 @@ internal class LinuxSession(
         internal const val MAX_SHELL_COMMAND_BYTES = 1024
         internal fun shellArgv(
             root: File, workspace: File, tmp: File, native: File,
-            bindings: List<LinuxBinding>, command: String,
-        ): List<String> =
-            listOf(File(native, "libproot.so").path, "--kill-on-exit", "-r", root.path, "-w", "/workspace") +
+            bindings: List<LinuxBinding>, command: String, resolvConf: File? = null,
+        ): List<String> {
+            val dnsBind = if (resolvConf != null && resolvConf.isFile) {
+                listOf("-b", "${resolvConf.path}:/etc/resolv.conf")
+            } else {
+                emptyList()
+            }
+            return listOf(File(native, "libproot.so").path, "--kill-on-exit", "-r", root.path, "-w", "/workspace") +
                 bindings.flatMap { listOf("-b", "${File(native, it.name).path}:${it.guestPath}") } +
+                dnsBind +
                 listOf("-b", "${workspace.path}:/workspace", "-b", "${tmp.path}:/tmp", "-b", "/proc:/proc",
                     "-b", "/dev/null:/dev/null", "/bin/busybox", "sh", "-c", command)
+        }
         internal fun demoArgv(root: File, workspace: File, tmp: File, native: File, bindings: List<LinuxBinding>): List<String> =
             listOf(File(native, "libproot.so").path, "--kill-on-exit", "-r", root.path, "-w", "/workspace") +
                 bindings.flatMap { listOf("-b", "${File(native, it.name).path}:${it.guestPath}") } +

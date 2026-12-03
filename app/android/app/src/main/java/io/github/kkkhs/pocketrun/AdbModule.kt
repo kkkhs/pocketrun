@@ -1,12 +1,17 @@
 package io.github.kkkhs.pocketrun
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.module.annotations.ReactModule
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import moe.shizuku.manager.adb.AdbClient
@@ -33,8 +38,11 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
     private var connectionPort = 0
     private var connectionUid = -1
     private var disposed = false
+    private val adbPrefs by lazy(LazyThreadSafetyMode.NONE) {
+        context.getSharedPreferences("pocketrun_adb_identity", 0)
+    }
     private val key by lazy(LazyThreadSafetyMode.NONE) {
-        AdbKey(PreferenceAdbKeyStore(context.getSharedPreferences("pocketrun_adb_identity", 0)), "pocketrun@android")
+        AdbKey(PreferenceAdbKeyStore(adbPrefs), "pocketrun@android")
     }
 
     private enum class Kind(val needsConnection: Boolean) {
@@ -47,7 +55,8 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
     private class Operation(
         val kind: Kind,
         val port: Int,
-        val transport: AdbTransport,
+        val preferredHost: String?,
+        var transport: AdbTransport,
         var client: AdbClient? = null,
     ) {
         @Volatile var timedOut = false
@@ -58,7 +67,8 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
     override fun pair(port: Double, code: String, promise: Promise) {
         try {
             require(Regex("[0-9]{6}").matches(code)) { "请输入系统显示的六位配对码。" }
-            begin(Kind.Pair, checkedPort(port), code, promise)
+            val checked = checkedPort(port)
+            begin(Kind.Pair, checked, AdbDiscoveryCoordinator.discoveredHostForPort(checked), code, promise)
         } catch (error: Exception) {
             promise.reject("E_ADB_INPUT", error.message)
         }
@@ -66,18 +76,130 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
 
     override fun connect(port: Double, promise: Promise) {
         try {
-            begin(Kind.Connect, checkedPort(port), null, promise)
+            val checked = checkedPort(port)
+            begin(Kind.Connect, checked, AdbDiscoveryCoordinator.discoveredHostForPort(checked), null, promise)
         } catch (error: Exception) {
             promise.reject("E_ADB_INPUT", error.message)
         }
     }
 
+    override fun pairAuto(code: String, promise: Promise) {
+        try {
+            val cleanCode = code.trim()
+            require(Regex("[0-9]{6}").matches(cleanCode)) { "请输入系统显示的六位配对码。" }
+            val snap = AdbDiscoveryCoordinator.snapshot()
+            if (snap.pairingPort !in 1..65535) {
+                promise.reject(
+                    "E_ADB_NO_PAIRING_SERVICE",
+                    "未发现本机配对端口，请保持「使用配对码配对设备」弹窗打开或使用通知栏输入配对码。",
+                )
+                return
+            }
+            begin(Kind.Pair, snap.pairingPort, snap.pairingHost.ifBlank { null }, cleanCode, promise)
+        } catch (error: Exception) {
+            promise.reject("E_ADB_INPUT", error.message)
+        }
+    }
+
+    override fun connectAuto(promise: Promise) {
+        try {
+            val snap = AdbDiscoveryCoordinator.snapshot()
+            if (snap.connectPort in 1..65535) {
+                begin(Kind.Connect, snap.connectPort, snap.connectHost.ifBlank { null }, null, promise)
+                return
+            }
+            val rememberedPort = adbPrefs.getInt(KEY_LAST_CONNECT_PORT, 0)
+            if (rememberedPort in 1..65535) {
+                begin(Kind.Connect, rememberedPort, null, null, promise)
+                return
+            }
+            promise.reject(
+                "E_ADB_NO_CONNECT_SERVICE",
+                "尚未自动发现本机无线调试服务，请确认系统「无线调试」已开启并连接 Wi-Fi。",
+            )
+        } catch (error: Exception) {
+            promise.reject("E_ADB_INPUT", error.message)
+        }
+    }
+
+    override fun startDiscovery(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT < 30 || disposed) {
+                promise.reject("E_ADB_UNAVAILABLE", "自动发现需要 Android 11 及以上。")
+                return
+            }
+            AdbDiscoveryCoordinator.startDiscovery(context, UI_DISCOVERY_OWNER)
+            promise.resolve(null)
+        } catch (error: Exception) {
+            promise.reject("E_ADB_DISCOVERY", error.message ?: "启动无线调试发现失败。")
+        }
+    }
+
+    override fun stopDiscovery(promise: Promise) {
+        runCatching { AdbDiscoveryCoordinator.stopDiscovery(UI_DISCOVERY_OWNER) }
+        promise.resolve(null)
+    }
+
+    override fun getDiscoveryStatus(promise: Promise) {
+        val snap = AdbDiscoveryCoordinator.snapshot()
+        val effectiveConnectPort = if (snap.connectPort in 1..65535) {
+            snap.connectPort
+        } else {
+            adbPrefs.getInt(KEY_LAST_CONNECT_PORT, 0)
+        }
+        val granted = isNotificationPermissionGranted()
+        promise.resolve(
+            Arguments.createMap().apply {
+                putBoolean("discovering", snap.discovering)
+                putBoolean("pairingServiceActive", snap.pairingServiceActive)
+                putString("pairingHost", snap.pairingHost)
+                putInt("pairingPort", snap.pairingPort)
+                putString("connectHost", if (snap.connectPort in 1..65535) snap.connectHost else "")
+                putInt("connectPort", effectiveConnectPort)
+                putString("pairingState", snap.pairingState)
+                putString("pairingMessage", snap.pairingMessage)
+                putBoolean("notificationPermissionGranted", granted)
+            },
+        )
+    }
+
+    override fun startPairingNotification(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT < 30 || disposed) {
+                promise.reject("E_ADB_UNAVAILABLE", "通知栏配对需要 Android 11 及以上。")
+                return
+            }
+            if (!isNotificationPermissionGranted()) {
+                val activity = context.currentActivity
+                if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQ_POST_NOTIFICATIONS,
+                    )
+                }
+                promise.resolve(false)
+                return
+            }
+            ContextCompat.startForegroundService(context, AdbPairingService.startIntent(context))
+            promise.resolve(true)
+        } catch (error: Exception) {
+            promise.reject("E_ADB_PAIRING_SVC", error.message ?: "无法启动配对通知服务。")
+        }
+    }
+
+    override fun stopPairingNotification(promise: Promise) {
+        runCatching { context.stopService(AdbPairingService.stopIntent(context)) }
+        AdbDiscoveryCoordinator.setPairingServiceActive(false)
+        promise.resolve(null)
+    }
+
     override fun probe(promise: Promise) {
-        begin(Kind.Probe, 0, null, promise)
+        begin(Kind.Probe, 0, null, null, promise)
     }
 
     override fun startBackend(promise: Promise) {
-        begin(Kind.StartBackend, 0, null, promise)
+        begin(Kind.StartBackend, 0, null, null, promise)
     }
 
     override fun pingBackend(promise: Promise) {
@@ -128,6 +250,49 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
         }
     }
 
+    override fun injectAppTap(expectedDisplayId: Double, x: Double, y: Double, promise: Promise) {
+        runDisplayAction(expectedDisplayId, promise) { id, epoch ->
+            backend.injectAppTap(id, checkedInteger(x, 0, 719, "x"), checkedInteger(y, 0, 1279, "y"), epoch)
+        }
+    }
+
+    override fun injectAppSwipe(
+        expectedDisplayId: Double,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double,
+        durationMs: Double,
+        promise: Promise,
+    ) {
+        runDisplayAction(expectedDisplayId, promise) { id, epoch ->
+            backend.injectAppSwipe(
+                id,
+                checkedInteger(x1, 0, 719, "x1"),
+                checkedInteger(y1, 0, 1279, "y1"),
+                checkedInteger(x2, 0, 719, "x2"),
+                checkedInteger(y2, 0, 1279, "y2"),
+                checkedInteger(durationMs, 100, 1500, "durationMs"),
+                epoch,
+            )
+        }
+    }
+
+    override fun injectAppText(expectedDisplayId: Double, text: String, promise: Promise) {
+        runDisplayAction(expectedDisplayId, promise) { id, epoch ->
+            require(DisplayInputPolicy.acceptsAppText(text)) { "输入内容不能为空或超过 256 字符。" }
+            backend.injectAppText(id, text, epoch)
+        }
+    }
+
+    override fun injectAppKey(expectedDisplayId: Double, key: String, promise: Promise) {
+        runDisplayAction(expectedDisplayId, promise) { id, epoch ->
+            val keyCode = DisplayInputPolicy.ALLOWED_KEYS[key.trim().uppercase()]
+                ?: throw IllegalArgumentException("不支持的按键：$key")
+            backend.injectAppKey(id, keyCode, epoch)
+        }
+    }
+
     private fun runDisplayAction(expectedDisplayId: Double, promise: Promise, action: (Int, Long) -> Any?) {
         try {
             val id = checkedInteger(expectedDisplayId, 1, Int.MAX_VALUE, "expectedDisplayId")
@@ -152,7 +317,7 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
         return port.toInt()
     }
 
-    private fun begin(kind: Kind, port: Int, code: String?, promise: Promise) {
+    private fun begin(kind: Kind, port: Int, preferredHost: String?, code: String?, promise: Promise) {
         synchronized(lock) {
             if (Build.VERSION.SDK_INT < 30 || disposed) {
                 promise.reject("E_ADB_UNAVAILABLE", "无线配对需要 Android 11 及以上，并且模块仍可用。")
@@ -172,6 +337,7 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
             val operation = Operation(
                 kind,
                 if (kind.needsConnection) connectionPort else port,
+                if (kind.needsConnection) null else preferredHost,
                 if (kind.needsConnection) checkNotNull(connectionTransport) else AdbTransport(),
                 if (kind.needsConnection) connection else null,
             )
@@ -201,15 +367,8 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
             operation.transport.beginDeadline()
             when (operation.kind) {
                 Kind.Pair -> {
-                    AdbPairingClient(
-                        "127.0.0.1",
-                        operation.port,
-                        checkNotNull(code),
-                        key,
-                        operation.transport,
-                    ).use {
-                        if (!it.start()) throw AdbInvalidPairingCodeException()
-                    }
+                    pairOnLocalHosts(operation, checkNotNull(code))
+                    AdbDiscoveryCoordinator.updatePairingResult("paired", "配对成功，可以一键连接虚拟屏。")
                 }
                 Kind.Connect, Kind.Probe -> {
                     val client = connectedClient(operation)
@@ -237,8 +396,16 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
                     connection = operation.client
                     connectionTransport = operation.transport
                     connectionPort = operation.port
+                    if (operation.kind == Kind.Connect) {
+                        adbPrefs.edit().putInt(KEY_LAST_CONNECT_PORT, operation.port).apply()
+                    }
                     if (operation.kind != Kind.StartBackend) connectionUid = result as Int
                 } else {
+                    if (failure != null && operation.kind == Kind.Connect &&
+                        adbPrefs.getInt(KEY_LAST_CONNECT_PORT, 0) == operation.port
+                    ) {
+                        adbPrefs.edit().remove(KEY_LAST_CONNECT_PORT).apply()
+                    }
                     operation.client?.close()
                     operation.transport.close()
                     if (operation.kind.needsConnection) clearConnectionLocked()
@@ -264,10 +431,71 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
         )
     }
 
-    private fun connectedClient(operation: Operation): AdbClient =
-        operation.client ?: AdbClient("127.0.0.1", operation.port, key, operation.transport).also {
-            operation.client = it
-            it.connect(requireTls = true)
+    private fun pairOnLocalHosts(operation: Operation, code: String) {
+        val candidates = LocalNetworkAddresses.preferredCandidateHosts(operation.preferredHost)
+        var lastError: Exception? = null
+        for ((index, host) in candidates.withIndex()) {
+            if (index > 0) {
+                synchronized(lock) {
+                    if (disposed || operation.timedOut || operation.transport.cancelled) {
+                        throw IllegalStateException("操作已取消。")
+                    }
+                    operation.transport.close()
+                    operation.transport = AdbTransport()
+                }
+                operation.transport.beginDeadline()
+            }
+            try {
+                AdbPairingClient(host, operation.port, code, key, operation.transport).use {
+                    if (!it.start()) throw AdbInvalidPairingCodeException()
+                }
+                return
+            } catch (invalid: AdbInvalidPairingCodeException) {
+                throw invalid
+            } catch (io: IOException) {
+                lastError = io
+            }
+        }
+        throw lastError ?: IOException("无法连接本机无线调试配对端口。")
+    }
+
+    private fun connectedClient(operation: Operation): AdbClient {
+        operation.client?.let { return it }
+        val candidates = LocalNetworkAddresses.preferredCandidateHosts(operation.preferredHost)
+        var lastError: Exception? = null
+        for ((index, host) in candidates.withIndex()) {
+            if (index > 0) {
+                synchronized(lock) {
+                    if (disposed || operation.timedOut || operation.transport.cancelled) {
+                        throw IllegalStateException("操作已取消。")
+                    }
+                    operation.client?.close()
+                    operation.client = null
+                    operation.transport.close()
+                    operation.transport = AdbTransport()
+                }
+                operation.transport.beginDeadline()
+            }
+            val candidate = AdbClient(host, operation.port, key, operation.transport)
+            try {
+                operation.client = candidate
+                candidate.connect(requireTls = true)
+                return candidate
+            } catch (io: IOException) {
+                candidate.close()
+                operation.client = null
+                lastError = io
+            }
+        }
+        throw lastError ?: IOException("无法连接本机无线调试端口。")
+    }
+
+    private fun isNotificationPermissionGranted(): Boolean =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            true
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
         }
 
     private fun probeUid(client: AdbClient): Int {
@@ -375,6 +603,7 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
     }
 
     override fun invalidate() {
+        runCatching { AdbDiscoveryCoordinator.stopDiscovery(UI_DISCOVERY_OWNER) }
         taskHostDisplayRegistration.close()
         synchronized(lock) {
             disposed = true
@@ -423,5 +652,10 @@ class AdbModule(private val context: ReactApplicationContext) : NativePocketRunA
             putString("json", info.json)
         }
 
-    companion object { const val NAME = "PocketRunAdb" }
+    companion object {
+        const val NAME = "PocketRunAdb"
+        private const val UI_DISCOVERY_OWNER = "adb_module_ui"
+        private const val REQ_POST_NOTIFICATIONS = 10042
+        private const val KEY_LAST_CONNECT_PORT = "last_connect_port"
+    }
 }

@@ -10,6 +10,7 @@ jest.mock(
   () => require('react-native-safe-area-context/jest/mock').default,
 );
 jest.mock('../ChatScreen', () => 'ChatScreen');
+jest.mock('../OnboardingScreen', () => 'OnboardingScreen');
 jest.mock('../WorkspaceFilesScreen', () => 'WorkspaceFilesScreen');
 jest.mock('../SettingsScreen', () => 'SettingsScreen');
 jest.mock('../AdbPanel', () => 'AdbPanel');
@@ -39,11 +40,14 @@ const device: DeviceInfo = {
 };
 let screen: ReactTestRenderer.ReactTestRenderer;
 
-const findTab = (label: string) =>
+const chatHost = () =>
+  screen.root.find(node => (node.type as unknown) === 'ChatScreen');
+
+const backButton = () =>
   screen.root.find(
     node =>
-      node.props.accessibilityRole === 'tab' &&
-      node.props.accessibilityLabel === label,
+      node.props.accessibilityLabel === '返回对话' &&
+      typeof node.props.onPress === 'function',
   );
 
 const button = () =>
@@ -53,9 +57,15 @@ const button = () =>
       typeof node.props.onPress === 'function',
   );
 
-async function openLabTab() {
+async function openLabScreen() {
+  // Developer Lab is hidden by default until developerMode is enabled from Settings.
   await ReactTestRenderer.act(() => {
-    findTab('实验室').props.onPress();
+    chatHost().props.onOpenSettings();
+  });
+  const settings = screen.root.find(node => (node.type as unknown) === 'SettingsScreen');
+  await ReactTestRenderer.act(() => {
+    settings.props.onDeveloperModeChange(true);
+    settings.props.onOpenLab();
   });
 }
 
@@ -70,22 +80,50 @@ afterEach(async () => {
   await ReactTestRenderer.act(() => screen.unmount());
 });
 
-test('launches into the Chat product shell by default and switches between tabs', async () => {
+test('launches into full-screen Chat shell by default, hides Lab until developer mode unlocks, and navigates subpages', async () => {
   expect(JSON.stringify(screen.toJSON())).toContain('ChatScreen');
+  expect(chatHost().props.developerMode).toBe(false);
+  expect(chatHost().props.onOpenLab).toBeUndefined();
+
   await ReactTestRenderer.act(() => {
-    findTab('文件').props.onPress();
+    chatHost().props.onOpenFiles();
   });
   expect(JSON.stringify(screen.toJSON())).toContain('WorkspaceFilesScreen');
   await ReactTestRenderer.act(() => {
-    findTab('设置').props.onPress();
+    backButton().props.onPress();
+  });
+  expect(JSON.stringify(screen.toJSON())).toContain('ChatScreen');
+
+  await ReactTestRenderer.act(() => {
+    chatHost().props.onOpenSettings();
   });
   expect(JSON.stringify(screen.toJSON())).toContain('SettingsScreen');
-  await openLabTab();
+  await ReactTestRenderer.act(() => {
+    backButton().props.onPress();
+  });
+
+  await openLabScreen();
+  expect(chatHost().props.developerMode).toBe(true);
   expect(JSON.stringify(screen.toJSON())).toContain('检查设备');
 });
 
-test('disables the button while reading and displays the native result in Lab tab', async () => {
-  await openLabTab();
+test('keeps ChatScreen mounted across subpage switches and routes Settings wireless action back to Chat', async () => {
+  await ReactTestRenderer.act(() => {
+    chatHost().props.onOpenSettings();
+  });
+  const settings = screen.root.find(node => (node.type as unknown) === 'SettingsScreen');
+  expect(chatHost().props.isVisible).toBe(false);
+  expect(chatHost().props.openWirelessSignal).toBe(0);
+
+  await ReactTestRenderer.act(() => {
+    settings.props.onOpenWireless();
+  });
+  expect(chatHost().props.isVisible).toBe(true);
+  expect(chatHost().props.openWirelessSignal).toBe(1);
+});
+
+test('disables the button while reading and displays the native result in Lab screen', async () => {
+  await openLabScreen();
   let finish!: (value: DeviceInfo) => void;
   readInfo.mockImplementationOnce(
     () =>
@@ -108,8 +146,8 @@ test('disables the button while reading and displays the native result in Lab ta
   expect(button().props.disabled).toBe(false);
 });
 
-test('shows a native error and allows retry in Lab tab', async () => {
-  await openLabTab();
+test('shows a native error and allows retry in Lab screen', async () => {
+  await openLabScreen();
   readInfo.mockRejectedValueOnce(new Error('设备信息读取失败'));
   await ReactTestRenderer.act(async () => {
     await button().props.onPress();
@@ -126,7 +164,7 @@ test('shows a native error and allows retry in Lab tab', async () => {
 });
 
 test('reports a missing native module without crashing the Lab screen', async () => {
-  await openLabTab();
+  await openLabScreen();
   const bridge = jest.requireMock('../specs/NativePocketRunDevice');
   const original = bridge.default;
   bridge.default = null;

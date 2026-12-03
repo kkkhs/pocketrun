@@ -24,6 +24,35 @@ internal enum class ChatPhase {
     CLOSED,
 }
 
+internal enum class ChatApprovalMode(val wireName: String) {
+    ASK_SENSITIVE("ask_sensitive"),
+    AUTO_SAFE("auto_safe"),
+    TURBO("turbo");
+
+    fun shouldAutoApprove(toolWireName: String): Boolean = when (this) {
+        ASK_SENSITIVE -> false
+        AUTO_SAFE -> toolWireName in SAFE_AUTO_TOOLS
+        TURBO -> true
+    }
+
+    companion object {
+        private val SAFE_AUTO_TOOLS = setOf(
+            PocketRunTool.ANDROID_DEVICE_INFO.wireName,
+            PocketRunTool.WORKSPACE_LIST_FILES.wireName,
+            PocketRunTool.WORKSPACE_READ_FILE.wireName,
+            PocketRunTool.APP_LIST_APPS.wireName,
+            PocketRunTool.APP_OPEN.wireName,
+            PocketRunTool.APP_OBSERVE.wireName,
+        )
+
+        fun fromWireName(value: String?): ChatApprovalMode = when (value?.trim()?.lowercase()) {
+            "auto_safe" -> AUTO_SAFE
+            "turbo" -> TURBO
+            else -> ASK_SENSITIVE
+        }
+    }
+}
+
 internal data class PendingChatApproval(
     val requestNonce: String,
     val requestHash: String,
@@ -55,9 +84,13 @@ internal class ChatEngine(
     private val store: ConversationRepository,
     private val clock: MonotonicClock = MonotonicClock(System::nanoTime),
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val approveByPolicy: ((String) -> Boolean)? = null,
+    private val onLifecycleChange: ((ChatPhase, String?, Int) -> Unit)? = null,
 ) : Closeable {
     private val lock = Any()
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "PocketRun-ChatEngine") }
+    private var lastReportedLifecycle: Triple<ChatPhase, String?, Int>? = null
+    private var approvalMode = ChatApprovalMode.ASK_SENSITIVE
     private var generation = 0L
     private var phase = ChatPhase.IDLE
     private var conversationId: String? = null
@@ -77,6 +110,7 @@ internal class ChatEngine(
     private var code: String? = null
     private var errorMessage: String? = null
     private val history = mutableListOf<MessageParam>()
+    private val compactableToolResults = ArrayDeque<Pair<Int, List<String>>>()
     private var modelTools = emptyList<ToolUseBlock>()
     private var toolIndex = 0
     private var waitingStep: Int? = null
@@ -85,7 +119,23 @@ internal class ChatEngine(
     private val seenIds = mutableSetOf<String>()
 
     init {
-        worker.scheduleWithFixedDelay(::tickSafely, 100, 100, TimeUnit.MILLISECONDS)
+        worker.scheduleWithFixedDelay(::tickSafely, 50, 50, TimeUnit.MILLISECONDS)
+    }
+
+    fun approvalMode(): ChatApprovalMode = synchronized(lock) { approvalMode }
+
+    fun setApprovalMode(mode: ChatApprovalMode): ChatApprovalMode = synchronized(lock) {
+        approvalMode = mode
+        val pending = pendingApproval
+        if (phase == ChatPhase.WAITING_APPROVAL && pending != null &&
+            mode.shouldAutoApprove(pending.tool) && approveByPolicy != null &&
+            approveByPolicy.invoke(pending.requestNonce)
+        ) {
+            phase = ChatPhase.TOOL_EXECUTING
+            pendingApproval = null
+            emitLifecycleLocked(pending.tool)
+        }
+        approvalMode
     }
 
     fun send(
@@ -109,13 +159,19 @@ internal class ChatEngine(
         }
 
         val priorMessages = conversation.messages
-        val userMessage = ChatMessage(
-            id = ConversationCodec.newMessageId(),
-            role = "user",
-            text = cleanPrompt,
-            timestampMillis = nowMillis(),
-        )
-        store.appendMessage(conversation.id, userMessage, autoTitlePrompt = cleanPrompt)
+        val retryingTailUser = priorMessages.lastOrNull()?.let {
+            it.role == "user" && it.text.trim() == cleanPrompt
+        } == true
+        if (!retryingTailUser) {
+            val userMessage = ChatMessage(
+                id = ConversationCodec.newMessageId(),
+                role = "user",
+                text = cleanPrompt,
+                timestampMillis = nowMillis(),
+            )
+            store.appendMessage(conversation.id, userMessage, autoTitlePrompt = cleanPrompt)
+        }
+        val historyPrior = if (retryingTailUser) priorMessages.dropLast(1) else priorMessages
 
         val goalLabel = ConversationCodec.autoTitle(cleanPrompt)
         val begun = task.beginWithBudget("对话：$goalLabel", CHAT_TASK_BUDGET)
@@ -133,16 +189,18 @@ internal class ChatEngine(
         outputTokens = 0L
         streamingText = StringBuilder()
         pendingApproval = null
+        latestPreviewUri = null
         activeTools.clear()
         history.clear()
+        compactableToolResults.clear()
         seenIds.clear()
         results.clear()
         modelTools = emptyList()
         waitingStep = null
         executedAnyTool = false
 
-        buildInitialHistoryLocked(priorMessages, cleanPrompt, observations, memory)
-        deadline = clock.nowNanos() + TimeUnit.SECONDS.toNanos(180)
+        buildInitialHistoryLocked(historyPrior, cleanPrompt, observations, memory)
+        deadline = clock.nowNanos() + TimeUnit.SECONDS.toNanos(MAX_DURATION_SECONDS)
         if (contextBytes() > MAX_MODEL_CONTEXT_BYTES) {
             stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_CONTEXT_BUDGET", "当前对话上下文已超出单次请求上限，请开启新对话。")
             return@synchronized snapshot()
@@ -189,10 +247,26 @@ internal class ChatEngine(
         var lastRole: String? = null
         for (message in recent) {
             if (message.text.isBlank()) continue
-            if (message.role == lastRole) continue
-            history += if (message.role == "user") MessageParam.ofUser(message.text)
-            else MessageParam.ofAssistant(message.text)
-            lastRole = message.role
+            val param = if (message.role == "user") {
+                MessageParam.ofUser(message.text)
+            } else {
+                val traceHeader = if (message.tools.isNotEmpty()) {
+                    val joined = message.tools.takeLast(4).joinToString("; ") { "${it.tool}: ${it.summary}" }
+                    "[Prior tools executed: $joined]\n"
+                } else {
+                    ""
+                }
+                MessageParam.ofAssistant(traceHeader + message.text)
+            }
+            if (message.role == lastRole) {
+                // Keep the newer message when two same-role messages are adjacent (e.g. an earlier
+                // failed/cancelled user turn with no assistant reply), so stale prompts never leak
+                // into later turns.
+                history[history.lastIndex] = param
+            } else {
+                history += param
+                lastRole = message.role
+            }
         }
         if (lastRole == "user" && history.isNotEmpty()) {
             history.removeAt(history.lastIndex)
@@ -208,7 +282,8 @@ internal class ChatEngine(
         if (!active()) return@synchronized
         try {
             if (clock.nowNanos() - deadline >= 0) {
-                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "TIME_BUDGET", "本轮对话已达到 180 秒总时长上限。")
+                persistCheckpointIfNeededLocked("本轮已达单次最长运行保护（30 分钟），进度已自动保存。如需继续完成剩余步骤，点下方「继续执行」即可。")
+                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "TIME_BUDGET", "本轮运行已满 30 分钟并保存当前进度，点「继续执行」可接着推进。")
                 return@synchronized
             }
             val context = task.state()
@@ -252,8 +327,10 @@ internal class ChatEngine(
     }
 
     private fun requestModelLocked() {
-        if (rounds >= MAX_ROUNDS || outputTokens >= 32_768 || contextBytes() > MAX_MODEL_CONTEXT_BYTES) {
-            stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_BUDGET", "本轮请求已达到模型回合或上下文预算上限。")
+        compactOldToolResultsLocked()
+        if (rounds >= MAX_ROUNDS || outputTokens >= MAX_OUTPUT_TOKENS || contextBytes() > MAX_MODEL_CONTEXT_BYTES) {
+            persistCheckpointIfNeededLocked("已完成前 ${activeTools.size} 步操作，为避免无限循环已暂停。如需继续完成剩余步骤，请点下方「继续执行」或补充说明。")
+            stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_BUDGET", "本轮已执行较多步骤并自动保存进度，点「继续执行」可接着完成。")
             return
         }
         phase = ChatPhase.STREAMING
@@ -261,7 +338,8 @@ internal class ChatEngine(
         retryAtNanos = 0L
         streamingText = StringBuilder()
         rounds++
-        requestDeadline = clock.nowNanos() + TimeUnit.SECONDS.toNanos(65)
+        emitLifecycleLocked(null)
+        requestDeadline = clock.nowNanos() + TimeUnit.SECONDS.toNanos(90)
         val expected = ++generation
         request = checkNotNull(transport).requestStreaming(
             history = ArrayList(history),
@@ -316,7 +394,9 @@ internal class ChatEngine(
             retryAttempts = 0
             retryAtNanos = 0L
             val reason = message.stopReason().orElseThrow().asString()
-            if (reason !in setOf("tool_use", "end_turn")) {
+            val calls = message.content().filter { it.isToolUse() }.map { it.asToolUse() }
+            val truncatedTextReply = reason == "max_tokens" && calls.isEmpty()
+            if (reason !in setOf("tool_use", "end_turn") && !truncatedTextReply) {
                 val msg = if (reason == "refusal") "模型拒绝回答该请求。" else "模型回复被截断或未正常结束（$reason）。"
                 stopLocked(ChatPhase.FAILED, if (reason == "refusal") "MODEL_REFUSAL" else "INCOMPLETE_MODEL_RESPONSE", msg)
                 return
@@ -324,23 +404,26 @@ internal class ChatEngine(
             require(message.content().size in 1..32)
             require(message.content().all { it.isText() || it.isThinking() || it.isRedactedThinking() || it.isToolUse() })
             outputTokens = Math.addExact(outputTokens, message.usage().outputTokens())
-            if (outputTokens > 32_768) {
-                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "OUTPUT_TOKEN_BUDGET", "累计输出 Token 超出上限。")
+            if (outputTokens > MAX_OUTPUT_TOKENS) {
+                persistCheckpointIfNeededLocked("本轮累计输出已达上限，当前进度已保存，可点「继续执行」继续完成。")
+                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "OUTPUT_TOKEN_BUDGET", "累计输出已达本轮上限，点「继续执行」可接着推进。")
                 return
             }
             val replay = message.toParam()
+            compactOldToolResultsLocked()
             if (SdkJsonBudget.bytes(history + replay) > MAX_MODEL_CONTEXT_BYTES) {
-                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_CONTEXT_BUDGET", "对话上下文已超上限，请开启新对话。")
+                persistCheckpointIfNeededLocked("当前上下文已较长，已完成的前 ${activeTools.size} 步已保存，点「继续执行」或新建对话即可继续。")
+                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_CONTEXT_BUDGET", "对话上下文已较长，点「继续执行」可接着推进。")
                 return
             }
-            val calls = message.content().filter { it.isToolUse() }.map { it.asToolUse() }
             if (reason == "tool_use") {
                 require(calls.isNotEmpty() && calls.size <= 8)
                 calls.forEach { ModelToolSurface.parse(it, ModelMode.CHAT) }
                 require(calls.map { it.id() }.distinct().size == calls.size)
                 require(calls.none { it.id() in seenIds })
                 if (task.state().steps.size + calls.size > task.state().budget.maxSteps) {
-                    stopLocked(ChatPhase.BUDGET_EXHAUSTED, "STEP_BUDGET", "单轮工具步骤数已达上限。")
+                    persistCheckpointIfNeededLocked("已完成前 ${activeTools.size} 步操作，为避免长任务误循环已暂停。如需继续完成剩余步骤，点下方「继续执行」即可。")
+                    stopLocked(ChatPhase.BUDGET_EXHAUSTED, "STEP_BUDGET", "已完成前 ${activeTools.size} 步操作并暂停，点「继续执行」可接着完成剩余步骤。")
                     return
                 }
                 seenIds += calls.map { it.id() }
@@ -353,7 +436,14 @@ internal class ChatEngine(
                 advanceToolsLocked(task.state())
             } else {
                 require(calls.isEmpty())
-                val text = message.content().filter { it.isText() }.joinToString("\n") { it.asText().text() }.trim()
+                val rawText = message.content().filter { it.isText() }.joinToString("\n") { it.asText().text() }.trim()
+                val text = if (truncatedTextReply) {
+                    val suffix = "\n\n（回复已达单轮长度上限，可回复「继续」接着生成）"
+                    val maxBodyBytes = ConversationCodec.MAX_MESSAGE_BYTES - suffix.toByteArray(Charsets.UTF_8).size
+                    clipUtf8(rawText, maxBodyBytes) + suffix
+                } else {
+                    rawText
+                }
                 require(text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= ConversationCodec.MAX_MESSAGE_BYTES)
                 val currentTaskId = checkNotNull(taskId)
                 if (executedAnyTool) {
@@ -369,6 +459,7 @@ internal class ChatEngine(
                 pendingApproval = null
                 transport?.close()
                 transport = null
+                emitLifecycleLocked(text.take(64))
             }
         } catch (_: Exception) {
             stopLocked(ChatPhase.FAILED, "INVALID_MODEL_RESPONSE", "模型返回了无效的工具调用或格式。")
@@ -389,9 +480,11 @@ internal class ChatEngine(
                         target = step.status.target.orEmpty(),
                         argumentsSummary = formatArgsSummary(step.call),
                     )
+                    emitLifecycleLocked(step.call.tool)
                 } else {
                     phase = ChatPhase.TOOL_EXECUTING
                     pendingApproval = null
+                    emitLifecycleLocked(step?.call?.tool)
                 }
                 return
             }
@@ -402,6 +495,7 @@ internal class ChatEngine(
             }
             pendingApproval = null
             phase = ChatPhase.TOOL_EXECUTING
+            emitLifecycleLocked(settled.call.tool)
             activeTools += ChatToolTrace(
                 tool = settled.call.tool,
                 status = "succeeded",
@@ -419,11 +513,16 @@ internal class ChatEngine(
 
         if (toolIndex == modelTools.size) {
             val resultMessage = MessageParam.ofUserOfContentBlockParams(ArrayList(results))
+            val resultToolIds = modelTools.map { it.id() }
+            compactOldToolResultsLocked()
             if (SdkJsonBudget.bytes(history + resultMessage) > MAX_MODEL_CONTEXT_BYTES) {
-                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_CONTEXT_BUDGET", "工具返回内容超出对话上下文上限。")
+                persistCheckpointIfNeededLocked("已完成前 ${activeTools.size} 步操作，当前上下文已达上限，点「继续执行」可接着推进。")
+                stopLocked(ChatPhase.BUDGET_EXHAUSTED, "MODEL_CONTEXT_BUDGET", "工具返回内容超出对话上下文上限，点「继续执行」可接着推进。")
                 return
             }
+            val resultHistoryIndex = history.size
             history += resultMessage
+            compactableToolResults.addLast(resultHistoryIndex to resultToolIds)
             requestModelLocked()
         } else {
             val call = ModelToolSurface.parse(modelTools[toolIndex], ModelMode.CHAT)
@@ -438,17 +537,51 @@ internal class ChatEngine(
                     "工具执行被拒绝或目标未就绪（${submitted.code ?: "TOOL_FAILED"}）。",
                 )
             } else if (step != null && step.status.phase == HostPhase.PENDING_APPROVAL && step.status.requestNonce != null) {
-                phase = ChatPhase.WAITING_APPROVAL
-                pendingApproval = PendingChatApproval(
-                    requestNonce = step.status.requestNonce,
-                    requestHash = step.status.requestHash.orEmpty(),
-                    tool = step.call.tool,
-                    target = step.status.target.orEmpty(),
-                    argumentsSummary = formatArgsSummary(step.call),
-                )
+                if (approvalMode.shouldAutoApprove(step.call.tool) && approveByPolicy != null &&
+                    approveByPolicy.invoke(step.status.requestNonce)
+                ) {
+                    phase = ChatPhase.TOOL_EXECUTING
+                    pendingApproval = null
+                    emitLifecycleLocked(step.call.tool)
+                    val afterApproval = task.state()
+                    if (afterApproval.phase == ContextPhase.READY) {
+                        advanceToolsLocked(afterApproval)
+                    }
+                } else {
+                    phase = ChatPhase.WAITING_APPROVAL
+                    pendingApproval = PendingChatApproval(
+                        requestNonce = step.status.requestNonce,
+                        requestHash = step.status.requestHash.orEmpty(),
+                        tool = step.call.tool,
+                        target = step.status.target.orEmpty(),
+                        argumentsSummary = formatArgsSummary(step.call),
+                    )
+                    emitLifecycleLocked(step.call.tool)
+                }
             } else if (submitted.phase == ContextPhase.READY) {
                 advanceToolsLocked(submitted)
             }
+        }
+    }
+
+    private fun persistCheckpointIfNeededLocked(summary: String) {
+        if (activeTools.isEmpty()) return
+        persistAssistantReplyLocked(summary)
+    }
+
+    private fun compactOldToolResultsLocked() {
+        while (compactableToolResults.size > 2 && contextBytes() > COMPACT_CONTEXT_THRESHOLD_BYTES) {
+            val (historyIndex, toolIds) = compactableToolResults.removeFirst()
+            if (historyIndex !in history.indices) continue
+            val compactedBlocks = toolIds.map { toolUseId ->
+                ContentBlockParam.ofToolResult(
+                    ToolResultBlockParam.builder()
+                        .toolUseId(toolUseId)
+                        .content("[已省略早期屏幕/工具详情以节省上下文，请基于最新界面继续执行]")
+                        .build(),
+                )
+            }
+            history[historyIndex] = MessageParam.ofUserOfContentBlockParams(compactedBlocks)
         }
     }
 
@@ -487,6 +620,15 @@ internal class ChatEngine(
         transport = null
         modelTools = emptyList()
         waitingStep = null
+        emitLifecycleLocked(friendlyMessage)
+    }
+
+    private fun emitLifecycleLocked(detail: String?) {
+        val listener = onLifecycleChange ?: return
+        val key = Triple(phase, detail, activeTools.size)
+        if (key == lastReportedLifecycle) return
+        lastReportedLifecycle = key
+        runCatching { listener(phase, detail, activeTools.size) }
     }
 
     private fun formatArgsSummary(call: RawToolCall): String {
@@ -513,12 +655,30 @@ internal class ChatEngine(
                 "CSV 共 ${fields["lineCount"] ?: "?"} 行"
             PocketRunTool.LINUX_RUN_SHELL.wireName ->
                 "退出码 ${fields["exitCode"] ?: "?"}（${fields["cleanupStatus"] ?: "done"}）"
-            PocketRunTool.APP_LIST_APPS.wireName ->
-                "发现 ${fields["count"] ?: "0"} 个可启动应用"
+            PocketRunTool.APP_LIST_APPS.wireName -> {
+                val count = fields["count"] ?: "0"
+                val query = fields["query"]?.takeIf { it.isNotBlank() }
+                val firstApp = fields["apps"]?.lineSequence()?.firstOrNull()
+                    ?.takeIf { it.isNotBlank() && it != "(none)" }
+                    ?.take(48)
+                when {
+                    query != null && firstApp != null -> "查「$query」命中 $count 个（$firstApp）"
+                    query != null -> "查「$query」未找到已安装应用"
+                    else -> "发现 $count 个可启动应用"
+                }
+            }
             PocketRunTool.APP_OPEN.wireName ->
                 "已在虚拟屏 #${fields["displayId"] ?: "?"} 启动 ${fields["packageName"] ?: ""}"
-            PocketRunTool.APP_OBSERVE.wireName ->
-                "${fields["topPackage"]?.ifBlank { "虚拟屏" } ?: "虚拟屏"} · ${fields["nodeCount"] ?: "0"} 个控件"
+            PocketRunTool.APP_OBSERVE.wireName -> {
+                val pkg = fields["topPackage"]?.ifBlank { "虚拟屏" } ?: "虚拟屏"
+                val count = fields["nodeCount"] ?: "0"
+                val uiStatus = fields["uiTreeStatus"].orEmpty()
+                if (uiStatus.isNotEmpty() && uiStatus != "available") {
+                    "$pkg · $count 个控件 ($uiStatus)"
+                } else {
+                    "$pkg · $count 个控件"
+                }
+            }
             PocketRunTool.APP_TAP.wireName ->
                 "已点击 (${step.call.arguments["x"]},${step.call.arguments["y"]})"
             PocketRunTool.APP_SWIPE.wireName ->
@@ -550,16 +710,19 @@ internal class ChatEngine(
 
     companion object {
         const val MAX_PROMPT_BYTES = 2_048
-        private const val MAX_ROUNDS = 16
+        private const val MAX_ROUNDS = 200
+        private const val MAX_DURATION_SECONDS = 1_800L
+        private const val MAX_OUTPUT_TOKENS = 262_144L
         private const val MAX_NETWORK_RETRIES = 2
-        private const val MAX_PRIOR_HISTORY_BYTES = 24_576
-        private const val MAX_MODEL_CONTEXT_BYTES = 98_304
-        private const val MAX_STREAM_CHARS = 8_192
+        private const val MAX_PRIOR_HISTORY_BYTES = 65_536
+        private const val COMPACT_CONTEXT_THRESHOLD_BYTES = 240_000
+        private const val MAX_MODEL_CONTEXT_BYTES = 524_288
+        private const val MAX_STREAM_CHARS = 32_768
         private val CHAT_TASK_BUDGET = ContextBudget(
-            maxSteps = 16,
-            maxContextBytes = 98_304,
-            maxResultBytes = 16_384,
-            maxDurationMillis = 180_000,
+            maxSteps = 200,
+            maxContextBytes = 524_288,
+            maxResultBytes = 32_768,
+            maxDurationMillis = 1_800_000,
         )
 
         internal fun isTransientNetworkFailure(error: Throwable): Boolean {
@@ -573,6 +736,20 @@ internal class ChatEngine(
                 cur = cur.cause
             }
             return false
+        }
+
+        private fun clipUtf8(value: String, maxBytes: Int): String {
+            if (maxBytes <= 0 || value.isEmpty()) return ""
+            if (value.toByteArray(Charsets.UTF_8).size <= maxBytes) return value
+            val out = StringBuilder(value.length)
+            var used = 0
+            for (ch in value) {
+                val n = ch.toString().toByteArray(Charsets.UTF_8).size
+                if (used + n > maxBytes) break
+                out.append(ch)
+                used += n
+            }
+            return out.toString()
         }
     }
 }

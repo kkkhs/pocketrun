@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -57,6 +58,9 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
     private var generation = 0L
     private var lastDisplayId = -1
     private val frameCaches = FrameCacheSlots()
+    private var lastDisplayFrameDigest: ByteArray? = null
+    private var lastDisplayFrameFile: File? = null
+    private var lastDisplayFrameInfo: ScreenshotInfo? = null
     private val capabilityDeathListeners = LinkedHashSet<(CapabilityDeath) -> Unit>()
     private val capabilityDeathExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PocketRun-BackendDeath").apply { isDaemon = true }
@@ -186,8 +190,21 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
             "截图尺寸或时间戳无效。"
         }
         require(packet.jpeg.size in 1..ScreenshotCodec.MAX_JPEG_BYTES) { "截图超过 2 MiB。" }
+        val digest = if (!taskHostOwned) MessageDigest.getInstance("SHA-256").digest(packet.jpeg) else null
         return synchronized(lock) {
             checkSessionLocked(snapshot)
+            if (!taskHostOwned && digest != null) {
+                val prevDigest = lastDisplayFrameDigest
+                val prevFile = lastDisplayFrameFile
+                val prevInfo = lastDisplayFrameInfo
+                if (prevDigest != null && prevInfo != null && prevFile != null &&
+                    prevInfo.displayId == packet.displayId &&
+                    prevFile.exists() &&
+                    prevDigest.contentEquals(digest)
+                ) {
+                    return@synchronized prevInfo
+                }
+            }
             val prefix = if (taskHostOwned) "pocketrun-taskhost-frame-" else "pocketrun-frame-"
             val file = File.createTempFile(prefix, ".jpg", context.cacheDir)
             try {
@@ -195,8 +212,14 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
                 file.outputStream().use { it.write(packet.jpeg) }
                 val info = ScreenshotInfo(packet.displayId, packet.width, packet.height,
                     packet.frameTimestampNanos.toString(), Uri.fromFile(file).toString())
-                if (taskHostOwned) frameCaches.replaceTaskHost(file)
-                else frameCaches.replaceDisplay(file)
+                if (taskHostOwned) {
+                    frameCaches.replaceTaskHost(file)
+                } else {
+                    frameCaches.replaceDisplay(file)
+                    lastDisplayFrameDigest = digest
+                    lastDisplayFrameFile = file
+                    lastDisplayFrameInfo = info
+                }
                 info
             } catch (error: Throwable) {
                 file.delete()
@@ -374,6 +397,9 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
     }
 
     private fun deleteAllCachesLocked() {
+        lastDisplayFrameDigest = null
+        lastDisplayFrameFile = null
+        lastDisplayFrameInfo = null
         try { frameCaches.clear() }
         catch (error: IOException) { Log.e(TAG, "Owned screenshot cache cleanup failed", error) }
     }

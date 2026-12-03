@@ -38,7 +38,12 @@ object PrivilegedBackendMain {
             Log.e(TAG, "Binder exchange failed", error)
             return
         }
-        val clientDeath = IBinder.DeathRecipient { handler.post { Looper.getMainLooper().quitSafely() } }
+        val clientDeath = IBinder.DeathRecipient {
+            handler.post {
+                backend.close()
+                kotlin.system.exitProcess(0)
+            }
+        }
         runCatching { client.linkToDeath(clientDeath, 0) }.getOrElse {
             backend.close()
             return

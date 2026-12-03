@@ -129,10 +129,28 @@ export interface Spec extends TurboModule {
   sendChatMessage(conversationId: string, prompt: string, includeMemory: boolean): Promise<ChatRuntimeState>;
   getChatRuntimeState(): Promise<ChatRuntimeState>;
   cancelChatTurn(): Promise<ChatRuntimeState>;
+  getChatApprovalMode(): Promise<string>;
+  setChatApprovalMode(mode: string): Promise<string>;
+  listModelProfiles(): Promise<string>;
+  saveModelProfile(
+    id: string,
+    name: string,
+    endpoint: string,
+    model: string,
+    apiKey: string,
+    protocol: string,
+  ): Promise<string>;
+  activateModelProfile(id: string): Promise<ModelConfiguration>;
+  deleteModelProfile(id: string): Promise<string>;
+  getDeveloperMode(): Promise<boolean>;
+  setDeveloperMode(enabled: boolean): Promise<boolean>;
   listWorkspaceFiles(): Promise<string>;
   readWorkspaceFileText(relativePath: string): Promise<WorkspaceFileContent>;
   writeWorkspaceFileText(relativePath: string, content: string): Promise<WorkspaceFileContent>;
   deleteWorkspaceFile(relativePath: string): Promise<string>;
+  copyToClipboard(text: string): Promise<boolean>;
+  openWirelessDebuggingSettings(): Promise<boolean>;
+  exitSplitScreenIfNeeded(): Promise<boolean>;
   saveModelConfigurationWithProtocol(
     endpoint: string,
     model: string,

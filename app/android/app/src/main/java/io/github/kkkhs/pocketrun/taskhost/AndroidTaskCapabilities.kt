@@ -2,6 +2,7 @@ package io.github.kkkhs.pocketrun.taskhost
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
 import io.github.kkkhs.pocketrun.LinuxDirectoryLease
@@ -141,45 +142,51 @@ internal class AndroidTaskCapabilities(
         }
     }
 
+    fun findInstalledAppStore(): String? {
+        if (closeCoordinator.closing) return null
+        return runCatching {
+            val entries = loadLaunchableApps()
+            AppCatalogMatcher.detectAppStore(entries)
+        }.getOrNull()
+    }
+
+    private fun loadLaunchableApps(): List<AppCatalogEntry> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = pm.queryIntentActivities(intent, 0)
+        val seen = linkedSetOf<String>()
+        val list = mutableListOf<AppCatalogEntry>()
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+            if (pkg.isEmpty() || !seen.add(pkg)) continue
+            val label = runCatching { info.loadLabel(pm)?.toString()?.trim().orEmpty() }
+                .getOrDefault("")
+                .replace('\n', ' ')
+                .take(48)
+            list += AppCatalogEntry(label = label, packageName = pkg)
+        }
+        return list
+    }
+
     override fun prepareListApps(expected: DeviceInfoTarget, query: String?): OwnedExecution {
         synchronized(lock) {
             check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "App-list binding changed." }
         }
         return ImmediateExecution {
-            val pm = context.packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = pm.queryIntentActivities(intent, 0)
-            val filter = query?.trim()?.lowercase().orEmpty()
-            val allApps = linkedMapOf<String, String>()
-            val matched = linkedMapOf<String, String>()
-            for (info in resolved) {
-                val pkg = info.activityInfo?.packageName?.trim().orEmpty()
-                if (pkg.isEmpty() || pkg in allApps) continue
-                val label = runCatching { info.loadLabel(pm)?.toString()?.trim().orEmpty() }
-                    .getOrDefault("")
-                    .replace('\n', ' ')
-                    .take(48)
-                val display = if (label.isNotEmpty() && label != pkg) "$label ($pkg)" else pkg
-                allApps[pkg] = display
-                if (filter.isEmpty() || display.lowercase().contains(filter)) {
-                    matched[pkg] = display
-                }
-            }
-            val chosen = if (matched.isNotEmpty() || filter.isEmpty()) matched.values.sorted() else allApps.values.sorted()
-            val out = StringBuilder()
-            var count = 0
-            for (entry in chosen) {
-                if (count >= 64) break
-                val line = if (out.isEmpty()) entry else "\n$entry"
-                if (out.toString().toByteArray(Charsets.UTF_8).size + line.toByteArray(Charsets.UTF_8).size > 3_800) break
-                out.append(line)
-                count++
-            }
-            ToolResult(linkedMapOf(
+            val entries = loadLaunchableApps()
+            val result = AppCatalogMatcher.search(entries, query)
+            val fields = linkedMapOf(
                 "source" to "android-package-manager",
-                "count" to count.toString(),
-                "apps" to if (out.isEmpty()) "(none)" else out.toString(),
-            ))
+                "count" to result.returnedCount.toString(),
+                "totalInstalled" to entries.size.toString(),
+                "apps" to if (result.lines.isEmpty()) "(none)" else result.lines.joinToString("\n"),
+            )
+            val cleanQuery = query?.trim().orEmpty()
+            if (cleanQuery.isNotEmpty()) {
+                fields["query"] = cleanQuery.take(48)
+            }
+            result.appStore?.let { fields["appStore"] = it }
+            ToolResult(fields)
         }
     }
 
@@ -437,7 +444,8 @@ internal class AndroidTaskCapabilities(
                 if (cmd != null) {
                     var shellRes: LinuxSession.ShellResult? = null
                     val outcome = try {
-                        shellRes = session.runShell(operation, cmd, execution.shellTimeoutMillis ?: 10_000L)
+                        val resolvFile = writeResolvConfSafely()
+                        shellRes = session.runShell(operation, cmd, execution.shellTimeoutMillis ?: 10_000L, resolvFile)
                         linuxShellOutcome(checkNotNull(shellRes))
                     } catch (error: Throwable) {
                         ExecutionOutcome.Failure("LINUX_SHELL_ERROR", error.message.orEmpty().take(256))
@@ -465,6 +473,27 @@ internal class AndroidTaskCapabilities(
             throw error
         }
     }
+
+    private fun writeResolvConfSafely(): File? = runCatching {
+        val dnsServers = LinkedHashSet<String>()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val linkProps = if (activeNetwork != null) cm.getLinkProperties(activeNetwork) else null
+        linkProps?.dnsServers?.forEach { addr ->
+            val host = addr.hostAddress?.substringBefore('%')?.trim().orEmpty()
+            if (host.isNotEmpty() && host.matches(Regex("[0-9a-fA-F.:]+"))) {
+                dnsServers += host
+            }
+        }
+        if (dnsServers.isEmpty()) {
+            dnsServers += listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
+        }
+        val linuxDir = File(files, "linux").apply { mkdirs() }
+        val resolvFile = File(linuxDir, "resolv.conf")
+        val content = dnsServers.joinToString("\n", postfix = "\n") { "nameserver $it" }
+        resolvFile.writeText(content, Charsets.UTF_8)
+        resolvFile
+    }.getOrNull()
 
     private fun closeLinux(execution: LinuxCountExecution) {
         val session: LinuxSession?

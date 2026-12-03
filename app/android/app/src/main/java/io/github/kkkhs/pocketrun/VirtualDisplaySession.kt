@@ -11,12 +11,16 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SharedMemory
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 
 class VirtualDisplaySession(private val packageName: String) : Closeable {
+    internal enum class CreateOverload { CONFIG_5, CONFIG_6, LEGACY_11 }
+
     private val lock = Any()
     private var owned: OwnedDisplay? = null
     private var terminated = false
@@ -49,7 +53,10 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
                     if (candidate !== selected) runCatching { candidate?.release() }
                 }
             }
-            val display = selected ?: throw IllegalStateException("无法创建安全的虚拟屏。", lastFailure)
+            val display = selected ?: run {
+                Log.w(TAG, "createVirtualDisplay failed across all masks", lastFailure)
+                throw IllegalStateException("无法创建安全的虚拟屏。", lastFailure)
+            }
             val session = OwnedDisplay(display.display.displayId, display, frames)
             owned = session
             launchDemo(session.displayId)
@@ -307,22 +314,46 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
     }
 
     private fun createVirtualDisplay(reader: ImageReader, flags: Int): VirtualDisplay? {
-        val config = VirtualDisplayConfig.Builder(DISPLAY_NAME, WIDTH, HEIGHT, DENSITY_DPI)
-            .setSurface(reader.surface)
-            .setFlags(flags)
-            .build()
         val shellContext = object : ContextWrapper(null) {
             override fun getPackageName() = SHELL_PACKAGE
             override fun getOpPackageName() = SHELL_PACKAGE
         }
         val globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
         val global = globalClass.getDeclaredMethod("getInstance").invoke(null)
-        val create = globalClass.methods.first {
-            it.name == "createVirtualDisplay" &&
-                it.parameterCount == 5 &&
-                it.parameterTypes.first() == Context::class.java
-        }.apply { isAccessible = true }
-        return create.invoke(global, shellContext, null, config, null, null) as VirtualDisplay?
+        val (create, overload) = selectCreateVirtualDisplayMethod(globalClass.methods)
+        create.isAccessible = true
+        return when (overload) {
+            CreateOverload.CONFIG_5 -> {
+                val config = VirtualDisplayConfig.Builder(DISPLAY_NAME, WIDTH, HEIGHT, DENSITY_DPI)
+                    .setSurface(reader.surface)
+                    .setFlags(flags)
+                    .build()
+                create.invoke(global, shellContext, null, config, null, null) as VirtualDisplay?
+            }
+            CreateOverload.CONFIG_6 -> {
+                val config = VirtualDisplayConfig.Builder(DISPLAY_NAME, WIDTH, HEIGHT, DENSITY_DPI)
+                    .setSurface(reader.surface)
+                    .setFlags(flags)
+                    .build()
+                create.invoke(global, shellContext, null, config, null, null, null) as VirtualDisplay?
+            }
+            CreateOverload.LEGACY_11 -> {
+                create.invoke(
+                    global,
+                    shellContext,
+                    null,
+                    DISPLAY_NAME,
+                    WIDTH,
+                    HEIGHT,
+                    DENSITY_DPI,
+                    reader.surface,
+                    flags,
+                    null,
+                    null,
+                    null,
+                ) as VirtualDisplay?
+            }
+        }
     }
 
     private fun launchDemo(id: Int) {
@@ -345,7 +376,36 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
         const val DENSITY_DPI = 320
         const val DISPLAY_NAME = "PocketRun-Demo"
         const val SHELL_PACKAGE = "com.android.shell"
+        private const val TAG = "PocketRunDisplay"
         private const val JPEG_QUALITY = 90
+
+        internal fun selectCreateVirtualDisplayMethod(methods: Array<Method>): Pair<Method, CreateOverload> {
+            val config5 = methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount == 5 &&
+                    it.parameterTypes[0].name == "android.content.Context" &&
+                    it.parameterTypes[2].name == "android.hardware.display.VirtualDisplayConfig"
+            }
+            if (config5 != null) return config5 to CreateOverload.CONFIG_5
+
+            val config6 = methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount == 6 &&
+                    it.parameterTypes[0].name == "android.content.Context" &&
+                    it.parameterTypes[2].name == "android.hardware.display.VirtualDisplayConfig"
+            }
+            if (config6 != null) return config6 to CreateOverload.CONFIG_6
+
+            val legacy11 = methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount == 11 &&
+                    it.parameterTypes[0].name == "android.content.Context" &&
+                    it.parameterTypes[2] == String::class.java
+            }
+            if (legacy11 != null) return legacy11 to CreateOverload.LEGACY_11
+
+            throw NoSuchMethodException("No supported DisplayManagerGlobal.createVirtualDisplay overload found.")
+        }
 
         fun buildDemoLaunchArguments(packageName: String, displayId: Int): List<String> {
             require(Regex("[A-Za-z0-9_.]+").matches(packageName)) { "Demo package 无效。" }
@@ -406,8 +466,12 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
             )
         }
 
-        // Same compatibility ladder as the target architecture, excluding the final
-        // main-display-mirroring fallback because it lacks OWN_CONTENT_ONLY.
-        private val FLAG_MASKS = intArrayOf(0x1fcc9, 0x1ecc9, 0x1f8c9, 0x1e8c9, 0x160c9)
+        // Compatibility ladder covering Android 14-16 (0x1fcc9..0x160c9) and Android 11-13
+        // (0x3cc9..0x00c9, before API 34 added OWN_FOCUS/DEVICE_DISPLAY_GROUP/STEAL_TOP_FOCUS_DISABLED).
+        // Every mask retains OWN_CONTENT_ONLY (0x08) so it never mirrors the main display.
+        internal val FLAG_MASKS = intArrayOf(
+            0x1fcc9, 0x1ecc9, 0x1f8c9, 0x1e8c9, 0x160c9,
+            0x3cc9, 0x2cc9, 0x28c9, 0x24c9, 0x20c9, 0x00c9,
+        )
     }
 }

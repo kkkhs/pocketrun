@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ monochrome themed icon for Logo B (双屏星轨) -->
+    <group
+        android:translateX="-0.6"
+        android:translateY="-0.5">
+        <group
+            android:pivotX="46.2"
+            android:pivotY="52.2"
+            android:rotation="-12">
+            <path
+                android:fillColor="#8CFFFFFF"
+                android:pathData="M38.4,30.7 L54.0,30.7 A5.2,5.2 0 0,1 59.2,35.9 L59.2,68.5 A5.2,5.2 0 0,1 54.0,73.7 L38.4,73.7 A5.2,5.2 0 0,1 33.2,68.5 L33.2,35.9 A5.2,5.2 0 0,1 38.4,30.7 Z" />
+        </group>
+        <group
+            android:pivotX="61.8"
+            android:pivotY="55.8"
+            android:rotation="12">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:fillType="evenOdd"
+                android:pathData="M54.0,34.3 L69.6,34.3 A5.2,5.2 0 0,1 74.8,39.5 L74.8,72.1 A5.2,5.2 0 0,1 69.6,77.3 L54.0,77.3 A5.2,5.2 0 0,1 48.8,72.1 L48.8,39.5 A5.2,5.2 0 0,1 54.0,34.3 Z M61.8,47.0 C62.35,52.2 63.8,54.8 68.8,55.4 C63.8,56.0 62.35,58.6 61.8,63.8 C61.25,58.6 59.8,56.0 54.8,55.4 C59.8,54.8 61.25,52.2 61.8,47.0 Z" />
+        </group>
+    </group>
+</vector>

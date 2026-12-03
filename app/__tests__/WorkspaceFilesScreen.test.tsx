@@ -62,7 +62,7 @@ test('lists files, opens editor, saves edits, and sends file prompt to chat', as
   let screen!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(async () => {
     screen = ReactTestRenderer.create(
-      <WorkspaceFilesScreen colors={colors} onAskInChat={onAskInChat} />,
+      <WorkspaceFilesScreen colors={colors} developerMode={true} onAskInChat={onAskInChat} />,
     );
   });
 
@@ -72,7 +72,7 @@ test('lists files, opens editor, saves edits, and sends file prompt to chat', as
     await openBtn.props.onPress();
   });
 
-  const editor = screen.root.find(node => node.props.accessibilityLabel === '文件正文编辑器');
+  const editor = screen.root.find(node => node.props.accessibilityLabel === '工作区文件正文编辑器');
   await ReactTestRenderer.act(async () => {
     editor.props.onChangeText('name,quantity\napple,5\n');
   });
@@ -86,10 +86,31 @@ test('lists files, opens editor, saves edits, and sends file prompt to chat', as
     'name,quantity\napple,5\n',
   );
 
-  const askBtn = screen.root.find(node => node.props.accessibilityLabel === '在对话中处理此文件');
+  const askBtn = screen.root.find(node => node.props.accessibilityLabel === '在对话中引用该文件');
   await ReactTestRenderer.act(async () => {
     askBtn.props.onPress();
   });
   expect(onAskInChat).toHaveBeenCalledWith(expect.stringContaining('items.csv'));
+  await ReactTestRenderer.act(async () => screen.unmount());
+});
+
+test('hides built-in items.csv fixture for ordinary users when developerMode is off', async () => {
+  mockHost.listWorkspaceFiles.mockResolvedValue(
+    JSON.stringify([
+      { path: 'items.csv', bytes: 28 },
+      { path: 'todo.md', bytes: 64 },
+    ]),
+  );
+
+  let screen!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    screen = ReactTestRenderer.create(
+      <WorkspaceFilesScreen colors={colors} developerMode={false} onAskInChat={jest.fn()} />,
+    );
+  });
+
+  const json = JSON.stringify(screen.toJSON());
+  expect(json).toContain('todo.md');
+  expect(json).not.toContain('items.csv');
   await ReactTestRenderer.act(async () => screen.unmount());
 });

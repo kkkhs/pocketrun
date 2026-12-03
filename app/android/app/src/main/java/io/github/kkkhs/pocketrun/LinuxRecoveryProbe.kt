@@ -38,7 +38,21 @@ internal object LinuxRecoveryProbe {
                 inspectingFd = null
                 if (SystemClock.elapsedRealtime() >= deadline) return unproven("budget_exhausted")
                 phase = "process_lstat"
-                if (absent(process)) continue
+                val procStat = try {
+                    Os.lstat(process.path)
+                } catch (error: ErrnoException) {
+                    // On Android 11-14 devices without hidepid=2, /proc lists root/system/foreign-UID
+                    // PIDs whose lstat returns EACCES/EPERM under SELinux; our own UID's processes
+                    // remain readable in our SELinux domain.
+                    if (error.errno == OsConstants.ENOENT ||
+                        error.errno == OsConstants.EACCES ||
+                        error.errno == OsConstants.EPERM
+                    ) {
+                        continue
+                    }
+                    return unproven("lstat_unknown", error)
+                }
+                if (procStat.st_uid != uid) continue
                 phase = "process_status"
                 val status = try { bounded(File(process, "status")) } catch (error: Exception) {
                     if (absent(process)) continue else return unproven("status_unknown", error)

@@ -1,6 +1,7 @@
 package io.github.kkkhs.pocketrun
 
 import android.app.Application
+import android.os.Build
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -21,6 +22,17 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
-    loadReactNative(this)
+    if (!isDisplayDemoProcess()) {
+      loadReactNative(this)
+    }
+  }
+
+  private fun isDisplayDemoProcess(): Boolean {
+    val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      Application.getProcessName()
+    } else {
+      null
+    }
+    return name?.endsWith(":display_demo") == true
   }
 }

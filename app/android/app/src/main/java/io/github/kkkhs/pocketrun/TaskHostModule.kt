@@ -1,6 +1,16 @@
 package io.github.kkkhs.pocketrun
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -16,14 +26,17 @@ import io.github.kkkhs.pocketrun.taskhost.ContextStatus
 import io.github.kkkhs.pocketrun.taskhost.AgentLoop
 import io.github.kkkhs.pocketrun.taskhost.AgentStatus
 import io.github.kkkhs.pocketrun.taskhost.AnthropicModelTransport
+import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
 import io.github.kkkhs.pocketrun.taskhost.ChatConversation
 import io.github.kkkhs.pocketrun.taskhost.ChatEngine
+import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
 import io.github.kkkhs.pocketrun.taskhost.ConversationCodec
 import io.github.kkkhs.pocketrun.taskhost.ConversationStore
 import io.github.kkkhs.pocketrun.taskhost.DisplayTarget
 import io.github.kkkhs.pocketrun.taskhost.ModelCredentialStore
 import io.github.kkkhs.pocketrun.taskhost.ModelMode
+import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
 import io.github.kkkhs.pocketrun.taskhost.ModelProtocol
 import io.github.kkkhs.pocketrun.taskhost.ModelSettings
 import io.github.kkkhs.pocketrun.taskhost.ModelTransports
@@ -52,13 +65,22 @@ import java.util.concurrent.RejectedExecutionException
 @ReactModule(name = TaskHostModule.NAME)
 class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHostSpec(context) {
     private val adapter = AndroidTaskCapabilities(context)
-    private val host = TaskHost(adapter)
+    private val host = TaskHost(adapter, approvalTtlMillis = 120_000L)
     private val task = SingleTaskContext(host)
     private val agent = AgentLoop(task)
     private val modelStore = ModelCredentialStore(context)
+    private val modelSeedPrefs = context.getSharedPreferences("pocketrun_model_seed", Context.MODE_PRIVATE)
+    private val chatPrefs = context.getSharedPreferences("pocketrun_chat_prefs", Context.MODE_PRIVATE)
     private val memoryStore = MemoryStore(context)
     private val conversationStore = ConversationStore(context)
-    private val chatEngine = ChatEngine(task, conversationStore)
+    private val chatEngine = ChatEngine(
+        task,
+        conversationStore,
+        approveByPolicy = { nonce -> host.onAppUiDecision(nonce, AppUiDecision.APPROVE) },
+        onLifecycleChange = ::onChatLifecycleChange,
+    ).apply {
+        setApprovalMode(ChatApprovalMode.fromWireName(chatPrefs.getString(KEY_CHAT_APPROVAL_MODE, null)))
+    }
     private val journal = TaskJournal(context)
     private var journalInitialized = false
     private val worker = Executors.newSingleThreadExecutor { runnable ->
@@ -94,6 +116,7 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
         agent.cancel("MODEL_CONFIG_CHANGED")
         chatEngine.cancel("MODEL_CONFIG_CHANGED")
         modelStore.save(ModelSettings(endpoint, model, ModelProtocol.ANTHROPIC), apiKey)
+        modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, false).apply()
         modelConfigurationMap()
     }
 
@@ -107,6 +130,7 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
         agent.cancel("MODEL_CONFIG_CHANGED")
         chatEngine.cancel("MODEL_CONFIG_CHANGED")
         modelStore.save(ModelSettings(endpoint, model, ModelProtocol.fromWireName(protocol)), apiKey)
+        modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, false).apply()
         modelConfigurationMap()
     }
 
@@ -114,6 +138,7 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
         agent.cancel("MODEL_CONFIG_CLEARED")
         chatEngine.cancel("MODEL_CONFIG_CLEARED")
         modelStore.clear()
+        modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, true).apply()
         modelConfigurationMap()
     }
 
@@ -149,6 +174,8 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
             check(!disposed)
             check(!agent.isActive()) { "MODEL_TASK_ACTIVE" }
             check(android.os.Build.VERSION.SDK_INT >= 26) { "MODEL_RUNTIME_REQUIRES_API_26" }
+            seedBuildDefaultModelIfNeeded()
+            requestChatNotificationPermissionOnce()
             val credential = checkNotNull(modelStore.load()) { "MODEL_CREDENTIAL_REQUIRED" }
             val memory = if (includeMemory) {
                 val snap = memoryStore.snapshot()
@@ -157,8 +184,18 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
                 } else null
             } else null
             val ready = adapter.readiness()
-            val observation = "androidReady=true; workspaceReady=true; linuxReady=${ready.linuxReady}; " +
-                "displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}"
+            val workspaceFiles = runCatching {
+                adapter.listWorkspaceFileSummaries().take(20).joinToString(",") { it.first }
+            }.getOrDefault("")
+            val appStoreHint = if (ready.displayReady) {
+                adapter.findInstalledAppStore()?.let { "; appStore=$it" }.orEmpty()
+            } else {
+                ""
+            }
+            val observation = "androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceFiles]; " +
+                "linuxReady=${ready.linuxReady} (autoPreparesOnFirstRun=true); " +
+                "displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}" +
+                "$appStoreHint; approvalMode=${chatEngine.approvalMode().wireName}"
             val source = ModelTransports.create(credential, ModelMode.CHAT)
             try {
                 chatRuntimeMap(chatEngine.send(conversationId.ifBlank { null }, prompt, source, observation, memory))
@@ -174,6 +211,67 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
 
     override fun cancelChatTurn(promise: Promise) = executeChat(promise) {
         chatRuntimeMap(chatEngine.cancel())
+    }
+
+    override fun getChatApprovalMode(promise: Promise) {
+        resolve(promise) { chatEngine.approvalMode().wireName }
+    }
+
+    override fun setChatApprovalMode(mode: String, promise: Promise) = executeChat(promise) {
+        val parsed = ChatApprovalMode.fromWireName(mode)
+        chatPrefs.edit().putString(KEY_CHAT_APPROVAL_MODE, parsed.wireName).apply()
+        chatEngine.setApprovalMode(parsed).wireName
+    }
+
+    override fun listModelProfiles(promise: Promise) = executeModel(promise) {
+        seedBuildDefaultModelIfNeeded()
+        modelProfilesJson(modelStore.listProfiles())
+    }
+
+    override fun saveModelProfile(
+        id: String,
+        name: String,
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        protocol: String,
+        promise: Promise,
+    ) = executeModel(promise) {
+        agent.cancel("MODEL_CONFIG_CHANGED")
+        chatEngine.cancel("MODEL_CONFIG_CHANGED")
+        val settings = ModelSettings(endpoint, model, ModelProtocol.fromWireName(protocol))
+        val updated = modelStore.saveProfile(id, name, settings, apiKey)
+        modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, false).apply()
+        modelProfilesJson(updated)
+    }
+
+    override fun activateModelProfile(id: String, promise: Promise) = executeModel(promise) {
+        agent.cancel("MODEL_CONFIG_CHANGED")
+        chatEngine.cancel("MODEL_CONFIG_CHANGED")
+        modelStore.activateProfile(id)
+        modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, false).apply()
+        modelConfigurationMap()
+    }
+
+    override fun deleteModelProfile(id: String, promise: Promise) = executeModel(promise) {
+        agent.cancel("MODEL_CONFIG_CHANGED")
+        chatEngine.cancel("MODEL_CONFIG_CHANGED")
+        val remaining = modelStore.deleteProfile(id)
+        if (remaining.isEmpty()) {
+            modelSeedPrefs.edit().putBoolean(KEY_USER_CLEARED_MODEL, true).apply()
+        }
+        modelProfilesJson(remaining)
+    }
+
+    override fun getDeveloperMode(promise: Promise) {
+        resolve(promise) { chatPrefs.getBoolean(KEY_DEVELOPER_MODE, false) }
+    }
+
+    override fun setDeveloperMode(enabled: Boolean, promise: Promise) {
+        resolve(promise) {
+            chatPrefs.edit().putBoolean(KEY_DEVELOPER_MODE, enabled).apply()
+            enabled
+        }
     }
 
     override fun listWorkspaceFiles(promise: Promise) = execute(promise) {
@@ -215,6 +313,79 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
                 put(JSONObject().put("path", path).put("bytes", size))
             }
         }.toString()
+    }
+
+    override fun copyToClipboard(text: String, promise: Promise) {
+        try {
+            val clipboard = reactApplicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (clipboard == null) {
+                promise.resolve(false)
+                return
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("PocketRun", text.take(32_768)))
+            promise.resolve(true)
+        } catch (error: Exception) {
+            promise.reject("E_CLIPBOARD", error.message ?: "无法写入剪贴板。")
+        }
+    }
+
+    override fun openWirelessDebuggingSettings(promise: Promise) {
+        try {
+            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            val highlightArgs = android.os.Bundle().apply {
+                putString(EXTRA_FRAGMENT_ARG_KEY, KEY_WIRELESS_DEBUGGING)
+            }
+            val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                .putExtra(EXTRA_FRAGMENT_ARG_KEY, KEY_WIRELESS_DEBUGGING)
+                .putExtra(EXTRA_SHOW_FRAGMENT_ARGUMENTS, highlightArgs)
+                .addFlags(flags)
+            val fallbackIntent = Intent(Settings.ACTION_SETTINGS)
+                .addFlags(flags)
+            val started = runCatching {
+                reactApplicationContext.startActivity(devIntent)
+                true
+            }.getOrElse {
+                reactApplicationContext.startActivity(fallbackIntent)
+                true
+            }
+            promise.resolve(started)
+        } catch (error: Exception) {
+            promise.reject("E_SETTINGS_INTENT", error.message ?: "无法打开系统设置。")
+        }
+    }
+
+    override fun exitSplitScreenIfNeeded(promise: Promise) {
+        try {
+            val activity = reactApplicationContext.currentActivity
+            if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !activity.isInMultiWindowMode) {
+                promise.resolve(false)
+                return
+            }
+            activity.runOnUiThread {
+                val exited = runCatching {
+                    val homeIntent = Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val selfIntent = Intent(activity, MainActivity::class.java).apply {
+                        action = Intent.ACTION_MAIN
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+                        )
+                    }
+                    activity.startActivities(arrayOf(homeIntent, selfIntent))
+                    true
+                }.getOrDefault(false)
+                promise.resolve(exited)
+            }
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
     }
 
     private fun executeChat(promise: Promise, action: () -> Any?) {
@@ -488,12 +659,85 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
         try {
             worker.execute {
                 try { promise.resolve(action()) }
-                catch (_: Exception) { promise.reject("E_MODEL_CONFIGURATION", "Model operation failed; check configuration, task ownership and credential store.") }
+                catch (error: Exception) {
+                    val friendly = when (error.message) {
+                        "Invalid API credential." -> "API Key 格式无效（至少需要 16 位可见字符，且不能包含空格或换行）。"
+                        "MODEL_CREDENTIAL_REQUIRED" -> "首次保存请先粘贴有效的 API Key。"
+                        "Invalid model endpoint." -> "API 地址长度或格式无效。"
+                        "Invalid model identifier." -> "模型名称格式无效，请检查是否包含非法空格或字符。"
+                        "Unsupported model protocol." -> "不支持的模型协议类型。"
+                        "MODEL_PROFILE_LIMIT" -> "最多可保存 8 个模型配置，请先删除不再使用的配置。"
+                        "MODEL_PROFILE_NOT_FOUND" -> "未找到对应的模型配置，请刷新后重试。"
+                        "Use HTTPS, or the fixed loopback gateway in a debug build; credentials, query and fragment are forbidden." ->
+                            "请使用 HTTPS 接口地址。"
+                        else -> "模型配置保存失败，请检查地址、模型名和 API Key。"
+                    }
+                    promise.reject("E_MODEL_CONFIGURATION", friendly)
+                }
             }
         } catch (_: RejectedExecutionException) { promise.reject("E_MODEL_CLOSED", "Model module is closed.") }
     }
 
+    private fun requestChatNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(reactApplicationContext, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (chatPrefs.getBoolean(KEY_ASKED_NOTIFICATION_PERM, false)) return
+        val activity = reactApplicationContext.currentActivity ?: return
+        chatPrefs.edit().putBoolean(KEY_ASKED_NOTIFICATION_PERM, true).apply()
+        activity.runOnUiThread {
+            runCatching {
+                ActivityCompat.requestPermissions(
+                    activity,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_CHAT_NOTIFICATIONS,
+                )
+            }
+        }
+    }
+
+    private fun seedBuildDefaultModelIfNeeded() {
+        if (modelSeedPrefs.getBoolean(KEY_USER_CLEARED_MODEL, false)) return
+        val endpoint = BuildConfig.POCKETRUN_DEFAULT_MODEL_ENDPOINT.trim()
+        val model = BuildConfig.POCKETRUN_DEFAULT_MODEL_NAME.trim()
+        val apiKey = BuildConfig.POCKETRUN_DEFAULT_MODEL_API_KEY.trim()
+        if (endpoint.isEmpty() || model.isEmpty() || apiKey.isEmpty()) return
+        val protocol = BuildConfig.POCKETRUN_DEFAULT_MODEL_PROTOCOL.trim().ifEmpty { "openai" }
+        val targetSignature = "$endpoint|$model|$protocol"
+        val lastSeeded = modelSeedPrefs.getString(KEY_LAST_SEEDED_TARGET, null)
+        val existing = runCatching { modelStore.load() }.getOrNull()
+        val replaceStaleLoopback = existing != null &&
+            existing.settings.endpoint.startsWith("http://127.0.0.1") &&
+            endpoint.startsWith("https://")
+        val targetUpgraded = lastSeeded != targetSignature
+        if (existing != null && !replaceStaleLoopback && !targetUpgraded) return
+        runCatching {
+            val parsedProtocol = ModelProtocol.fromWireName(protocol)
+            val primarySettings = ModelSettings(endpoint, model, parsedProtocol)
+            // If seeding Bailian Qwen 3.8 Flash, also register Qwen 3.8 Max as a 1-tap switchable profile.
+            val lowerHost = endpoint.lowercase()
+            if ((lowerHost.contains("maas.aliyuncs.com") || lowerHost.contains("dashscope.aliyuncs.com")) &&
+                model == "qwen3.8-flash"
+            ) {
+                modelStore.saveProfile(
+                    "qwen_max",
+                    "通义 Qwen 3.8 Max",
+                    ModelSettings(endpoint, "qwen3.8-max", parsedProtocol),
+                    apiKey,
+                )
+            }
+            modelStore.saveProfile("", "", primarySettings, apiKey)
+            modelSeedPrefs.edit().putString(KEY_LAST_SEEDED_TARGET, targetSignature).apply()
+        }.onFailure { error ->
+            Log.w(NAME, "Skipped invalid build-time default model configuration: ${error.message}")
+        }
+    }
+
     private fun modelConfigurationMap(): WritableMap {
+        seedBuildDefaultModelIfNeeded()
         val saved = modelStore.load()
         val settings = saved?.settings ?: ModelSettings.DEFAULT
         return Arguments.createMap().apply {
@@ -683,8 +927,66 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
         if (value == null) putNull(key) else putString(key, value)
     }
 
+    private fun modelProfilesJson(profiles: List<ModelProfileSummary>): String = JSONArray().apply {
+        for (p in profiles) {
+            put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("endpoint", p.settings.endpoint)
+                    .put("model", p.settings.model)
+                    .put("protocol", p.settings.protocol.wireName)
+                    .put("active", p.active),
+            )
+        }
+    }.toString()
+
+    private fun onChatLifecycleChange(phase: ChatPhase, detail: String?, stepsCount: Int) {
+        val appContext = reactApplicationContext
+        val isBackground = !MainActivity.isInForeground
+        when (phase) {
+            ChatPhase.STREAMING -> {
+                val body = if (stepsCount > 0) "已完成 $stepsCount 步，正在整理回复…" else "正在思考并生成回复…"
+                AgentForegroundService.update(appContext, "PocketRun 正在运行", body)
+            }
+            ChatPhase.TOOL_EXECUTING -> {
+                val action = when {
+                    detail?.startsWith("app.") == true -> "正在手机分身中操作应用…"
+                    detail?.startsWith("workspace.") == true -> "正在处理你的文件…"
+                    detail?.startsWith("linux.") == true -> "正在执行本机任务…"
+                    else -> "正在执行第 ${stepsCount + 1} 步操作…"
+                }
+                AgentForegroundService.update(appContext, "PocketRun 正在运行", action)
+            }
+            ChatPhase.WAITING_APPROVAL -> {
+                AgentForegroundService.update(appContext, "需要你的确认", "点击返回 PocketRun 确认下一步操作")
+            }
+            ChatPhase.COMPLETED -> {
+                val preview = detail?.replace('\n', ' ')?.trim()?.take(60).orEmpty()
+                AgentForegroundService.stop(
+                    appContext,
+                    notifyDone = isBackground,
+                    title = "任务已完成",
+                    body = preview.ifBlank { "点击查看回复详情" },
+                )
+            }
+            ChatPhase.FAILED, ChatPhase.BUDGET_EXHAUSTED -> {
+                AgentForegroundService.stop(
+                    appContext,
+                    notifyDone = isBackground,
+                    title = "任务已暂停",
+                    body = detail?.take(60).orEmpty().ifBlank { "点击返回查看原因" },
+                )
+            }
+            ChatPhase.CANCELLED, ChatPhase.CLOSED, ChatPhase.IDLE -> {
+                AgentForegroundService.stop(appContext, notifyDone = false)
+            }
+        }
+    }
+
     override fun invalidate() {
         disposed = true
+        AgentForegroundService.stop(reactApplicationContext, notifyDone = false)
         chatEngine.close()
         conversationStore.close()
         memoryStore.close()
@@ -701,6 +1003,15 @@ class TaskHostModule(context: ReactApplicationContext) : NativePocketRunTaskHost
 
     companion object {
         const val NAME = "PocketRunTaskHost"
+        private const val KEY_USER_CLEARED_MODEL = "user_cleared_model"
+        private const val KEY_LAST_SEEDED_TARGET = "last_seeded_target"
+        private const val KEY_CHAT_APPROVAL_MODE = "chat_approval_mode"
+        private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_ASKED_NOTIFICATION_PERM = "asked_notification_perm"
+        private const val REQ_CHAT_NOTIFICATIONS = 10043
+        private const val EXTRA_FRAGMENT_ARG_KEY = ":settings:fragment_args_key"
+        private const val EXTRA_SHOW_FRAGMENT_ARGUMENTS = ":settings:show_fragment_args"
+        private const val KEY_WIRELESS_DEBUGGING = "toggle_adb_wireless"
         private val COMPLETE_FAILURE_CODES = setOf("DEMO_INPUT_NOT_UNIQUE", "DEMO_RESULT_NOT_UNIQUE", "DEMO_OBSERVATION_UNAVAILABLE",
             "INVALID_DEMO_NODE", "DEMO_VALUE_UNCONFIRMED", "COMPLETE_INPUT_CHANGED", "COMPLETE_DISPLAY_CHANGED", "COMPLETE_UID_CHANGED",
             "COMPLETE_OUTPUT_REVIEW_REQUIRED", "COMPLETE_DEMO_REVIEW_REQUIRED", "COMPLETE_JOURNAL_CHANGED", "WORKSPACE_RESULT_RECOVERY_REQUIRED",

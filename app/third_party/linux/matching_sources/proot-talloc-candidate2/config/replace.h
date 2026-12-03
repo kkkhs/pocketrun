@@ -27,4 +27,12 @@
 #ifndef MIN
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 #endif
+#if !defined(__ANDROID_API__) || __ANDROID_API__ < 34
+static inline void *pocketrun_memset_explicit(void *ptr, int value, size_t len) {
+    memset(ptr, value, len);
+    __asm__ __volatile__("" : : "r"(ptr) : "memory");
+    return ptr;
+}
+#define memset_explicit pocketrun_memset_explicit
+#endif
 #endif

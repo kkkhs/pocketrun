@@ -37,13 +37,13 @@ internal data class ConversationSnapshot(
 )
 
 internal object ConversationCodec {
-    const val MAX_CONVERSATIONS = 24
-    const val MAX_MESSAGES_PER_CONVERSATION = 48
+    const val MAX_CONVERSATIONS = 64
+    const val MAX_MESSAGES_PER_CONVERSATION = 200
     const val MAX_TITLE_BYTES = 128
-    const val MAX_MESSAGE_BYTES = 8_192
+    const val MAX_MESSAGE_BYTES = 32_768
     const val MAX_TOOL_SUMMARY_BYTES = 512
-    const val MAX_TOOLS_PER_MESSAGE = 16
-    const val MAX_STORE_BYTES = 65_536
+    const val MAX_TOOLS_PER_MESSAGE = 200
+    const val MAX_STORE_BYTES = 4_194_304
 
     private val mapper = ObjectMapper()
     private val CONV_ID = Regex("conv_[a-f0-9]{32}")

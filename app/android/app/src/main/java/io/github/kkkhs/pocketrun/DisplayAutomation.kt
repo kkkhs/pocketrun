@@ -292,13 +292,11 @@ internal class DisplayAutomation(private val displayId: Int) : Closeable {
                     }
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
-                    // Off-screen clipped RecyclerView/ScrollView children on Android 16 can report
-                    // inverted bounds (e.g. top > bottom). Skip invisible non-root subtrees cleanly.
-                    if (bounds.left > bounds.right || bounds.top > bounds.bottom) {
-                        if (parent >= 0) return
-                        bounds.right = maxOf(bounds.left, bounds.right)
-                        bounds.bottom = maxOf(bounds.top, bounds.bottom)
-                    }
+                    // Some OEM / Android 16 container views (e.g. RecyclerView wrappers) can report
+                    // inverted bounds while their descendants have valid on-screen bounds. Normalize
+                    // bounds instead of aborting recursion so visible child subtrees are never dropped.
+                    if (bounds.left > bounds.right) bounds.right = bounds.left
+                    if (bounds.top > bounds.bottom) bounds.bottom = bounds.top
                     val record = UiTreeCodec.Node(parent, windowId, depth,
                         field(node.className), field(node.packageName), field(node.viewIdResourceName),
                         field(node.text), field(node.contentDescription),

@@ -129,8 +129,8 @@ internal class OpenAiModelTransport(
     companion object {
         private val mapper = ObjectMapper()
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-        private const val MAX_EVENTS = 4_096
-        private const val MAX_WIRE_BYTES = 512 * 1024
+        private const val MAX_EVENTS = 16_384
+        private const val MAX_WIRE_BYTES = 2 * 1024 * 1024
 
         private fun buildClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -341,7 +341,7 @@ internal class OpenAiModelTransport(
             outputTokens: Long,
         ): Message {
             val blocks = mutableListOf<Map<String, Any>>()
-            if (text.isNotEmpty()) {
+            if (text.isNotBlank() || (tools.isEmpty() && text.isNotEmpty())) {
                 blocks += mapOf("type" to "text", "text" to text)
             }
             tools.forEachIndexed { idx, tc ->
@@ -350,7 +350,9 @@ internal class OpenAiModelTransport(
                 require(parsedArgs is ObjectNode) { "INVALID_OPENAI_TOOL_ARGUMENTS" }
                 @Suppress("UNCHECKED_CAST")
                 val inputMap = mapper.convertValue(parsedArgs, Map::class.java) as Map<String, Any?>
-                val safeId = tc.id.ifBlank { "call_oa_$idx" }.replace(Regex("[^A-Za-z0-9_-]"), "_").take(128)
+                val safeId = tc.id.ifBlank { "call_oa_${System.nanoTime()}_$idx" }
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    .take(128)
                 blocks += mapOf(
                     "type" to "tool_use",
                     "id" to safeId,

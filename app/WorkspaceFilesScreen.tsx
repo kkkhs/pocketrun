@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,65 +10,92 @@ import {
   View,
 } from 'react-native';
 import type { ThemeColors } from './ChatScreen';
+import MarkdownView from './MarkdownView';
+import { BackArrowIcon, ChevronIcon, FolderIcon, PlusIcon } from './PocketRunIcons';
 import NativeTaskHost from './specs/NativePocketRunTaskHost';
 import NativeWorkspace from './specs/NativePocketRunWorkspace';
 
-type FileSummary = { path: string; bytes: number };
+type FileEntry = { path: string; bytes: number };
 
-const MAX_EDIT_BYTES = 12 * 1024;
+const MAX_UTF8_BYTES = 12 * 1024;
 
 function utf8Bytes(value: string): number {
-  let total = 0;
+  let bytes = 0;
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
-    if (code < 0x80) total += 1;
-    else if (code < 0x800) total += 2;
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      total += 4;
-      i++;
-    } else total += 3;
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
   }
-  return total;
+  return bytes;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
 export default function WorkspaceFilesScreen({
   colors,
+  developerMode = false,
   onAskInChat,
 }: {
   colors: ThemeColors;
+  developerMode?: boolean;
   onAskInChat: (prompt: string) => void;
 }) {
-  const [files, setFiles] = useState<FileSummary[]>([]);
-  const [activePath, setActivePath] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [newPath, setNewPath] = useState('');
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [editingPath, setEditingPath] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [newPathInput, setNewPathInput] = useState('');
   const [content, setContent] = useState('');
+  const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
 
-  const loadList = useCallback(async () => {
+  const groupedBg = colors.groupedBackground ?? colors.background;
+
+  const refreshList = useCallback(async () => {
     if (!NativeTaskHost) return;
     try {
       const raw = await NativeTaskHost.listWorkspaceFiles();
       if (!live.current) return;
       const parsed: unknown = JSON.parse(raw);
-      setFiles(Array.isArray(parsed) ? (parsed as FileSummary[]) : []);
+      const list = Array.isArray(parsed) ? (parsed as FileEntry[]) : [];
+      setFiles(developerMode ? list : list.filter(item => item.path !== 'items.csv'));
     } catch (failure) {
       if (live.current) {
-        setError(failure instanceof Error ? failure.message : '读取工作区文件列表失败。');
+        setError(failure instanceof Error ? failure.message : '读取文件列表失败。');
       }
     }
-  }, []);
+  }, [developerMode]);
 
   useEffect(() => {
     live.current = true;
-    loadList();
+    refreshList();
     return () => {
       live.current = false;
     };
-  }, [loadList]);
+  }, [refreshList]);
+
+  useEffect(() => {
+    const sub = BackHandler?.addEventListener?.('hardwareBackPress', () => {
+      if (editingPath !== null || isCreating) {
+        setEditingPath(null);
+        setIsCreating(false);
+        setError(null);
+        setNotice(null);
+        return true;
+      }
+      return false;
+    });
+    return () => sub?.remove?.();
+  }, [editingPath, isCreating]);
 
   async function openFile(path: string) {
     if (!NativeTaskHost || busy) return;
@@ -77,62 +105,84 @@ export default function WorkspaceFilesScreen({
     try {
       const file = await NativeTaskHost.readWorkspaceFileText(path);
       if (!live.current) return;
-      setCreating(false);
-      setActivePath(file.path);
+      setIsCreating(false);
+      setEditingPath(file.path);
       setContent(file.content);
+      setViewMode(file.path.endsWith('.md') ? 'preview' : 'edit');
     } catch (failure) {
       if (live.current) {
-        setError(failure instanceof Error ? failure.message : '读取文件内容失败（仅支持 12 KiB 内 UTF-8 文本）。');
+        setError(failure instanceof Error ? failure.message : '打开文件失败。');
       }
     } finally {
       if (live.current) setBusy(false);
     }
   }
 
+  function startCreate() {
+    setError(null);
+    setNotice(null);
+    setIsCreating(true);
+    setEditingPath(null);
+    setNewPathInput('notes/plan.md');
+    setContent('# 计划\n\n');
+    setViewMode('edit');
+  }
+
   async function saveCurrent() {
-    const targetPath = (creating ? newPath : activePath ?? '').trim();
-    if (!NativeTaskHost || !targetPath || busy) return;
+    if (!NativeTaskHost || busy) return;
+    const targetPath = (isCreating ? newPathInput : editingPath ?? '').trim();
+    if (!targetPath) {
+      setError('请输入文件名，例如 notes/plan.md。');
+      return;
+    }
+    const size = utf8Bytes(content);
+    if (size > MAX_UTF8_BYTES) {
+      setError(`内容超过 12 KB 上限（当前 ${formatSize(size)}）。`);
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const saved = await NativeTaskHost.writeWorkspaceFileText(targetPath, content);
       if (!live.current) return;
-      setCreating(false);
-      setNewPath('');
-      setActivePath(saved.path);
+      setIsCreating(false);
+      setEditingPath(saved.path);
       setContent(saved.content);
-      setNotice(`已原子保存 ${saved.path}（${saved.bytes} B）。`);
-      await loadList();
+      setNotice(`已保存 ${saved.path}`);
+      await refreshList();
     } catch (failure) {
       if (live.current) {
-        setError(failure instanceof Error ? failure.message : '保存失败，请检查相对路径与 12 KiB 字节上限。');
+        setError(failure instanceof Error ? failure.message : '保存文件失败，请检查文件名是否合法。');
       }
     } finally {
       if (live.current) setBusy(false);
     }
   }
 
-  async function handleDelete(path: string) {
-    if (!NativeTaskHost || busy) return;
-    Alert.alert('删除工作区文件', `确认删除 ${path}？删除后无法恢复。`, [
+  function confirmDelete(path: string) {
+    Alert.alert('删除文件', `确定删除 ${path} 吗？`, [
       { text: '取消', style: 'cancel' },
       {
         text: '删除',
         style: 'destructive',
         onPress: async () => {
+          if (!NativeTaskHost) return;
           setBusy(true);
           setError(null);
+          setNotice(null);
           try {
-            const raw = await NativeTaskHost!.deleteWorkspaceFile(path);
+            const raw = await NativeTaskHost.deleteWorkspaceFile(path);
             if (!live.current) return;
             const parsed: unknown = JSON.parse(raw);
-            setFiles(Array.isArray(parsed) ? (parsed as FileSummary[]) : []);
-            if (activePath === path) {
-              setActivePath(null);
+            const list = Array.isArray(parsed) ? (parsed as FileEntry[]) : [];
+            setFiles(developerMode ? list : list.filter(item => item.path !== 'items.csv'));
+            if (editingPath === path) {
+              setEditingPath(null);
+              setIsCreating(false);
               setContent('');
             }
-            setNotice(`已删除 ${path}。`);
+            setNotice(`已删除 ${path}`);
           } catch (failure) {
             if (live.current) {
               setError(failure instanceof Error ? failure.message : '删除文件失败。');
@@ -149,325 +199,404 @@ export default function WorkspaceFilesScreen({
     if (!NativeWorkspace || busy) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await NativeWorkspace.prepareWorkspace();
-      await loadList();
-      if (live.current) setNotice('已初始化私有工作区（已有文件不会被覆盖）。');
+      await refreshList();
+      if (live.current) setNotice('已准备演示文件 items.csv');
     } catch (failure) {
       if (live.current) {
-        setError(failure instanceof Error ? failure.message : '初始化工作区失败。');
+        setError(failure instanceof Error ? failure.message : '初始化演示文件失败。');
       }
     } finally {
       if (live.current) setBusy(false);
     }
   }
 
-  const editing = creating || activePath !== null;
-  const currentBytes = utf8Bytes(content);
-
-  if (editing) {
-    const labelPath = creating ? newPath.trim() : activePath ?? '';
+  if (editingPath !== null || isCreating) {
+    const activeName = isCreating ? newPathInput.trim() || '新建笔记' : editingPath ?? '';
+    const currentBytes = utf8Bytes(content);
     return (
-      <ScrollView
-        style={[styles.screen, { backgroundColor: colors.background }]}
-        contentContainerStyle={styles.content}
-      >
-        <View style={styles.toolbar}>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <View style={styles.editorHeader}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="返回文件列表"
             onPress={() => {
-              setCreating(false);
-              setActivePath(null);
-              setContent('');
+              setEditingPath(null);
+              setIsCreating(false);
               setError(null);
               setNotice(null);
             }}
-            style={[styles.toolBtn, { backgroundColor: colors.surfaceAlt }]}
+            style={[styles.softPillBtn, { backgroundColor: colors.surfaceAlt }]}
           >
-            <Text style={[styles.toolBtnText, { color: colors.text }]}>← 返回</Text>
+            <BackArrowIcon size={14} color={colors.text} />
+            <Text style={[styles.softPillText, { color: colors.text }]}>列表</Text>
           </Pressable>
           <Text numberOfLines={1} style={[styles.editorTitle, { color: colors.text }]}>
-            {creating ? '新建文件' : activePath}
+            {activeName}
           </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="保存工作区文件"
-            disabled={busy || !labelPath || currentBytes > MAX_EDIT_BYTES}
+            disabled={busy}
             onPress={saveCurrent}
-            style={[
-              styles.toolBtn,
-              { backgroundColor: colors.accent },
-              (busy || !labelPath || currentBytes > MAX_EDIT_BYTES) && styles.dimmed,
-            ]}
+            style={[styles.softPillBtn, { backgroundColor: colors.accentSoft }]}
           >
-            <Text style={styles.primaryText}>保存</Text>
+            <Text style={[styles.softPillText, { color: colors.accent }]}>保存</Text>
           </Pressable>
         </View>
 
-        {notice && (
-          <View style={[styles.banner, { backgroundColor: colors.accentSoft }]}>
-            <Text style={[styles.bannerText, { color: colors.accent }]}>{notice}</Text>
-          </View>
-        )}
-        {error && (
-          <View
-            accessibilityRole="alert"
-            style={[styles.banner, styles.bordered, { borderColor: colors.danger }]}
-          >
-            <Text style={[styles.bannerText, { color: colors.danger }]}>{error}</Text>
-          </View>
-        )}
+        <ScrollView contentContainerStyle={styles.editorContent} keyboardShouldPersistTaps="handled">
+          {isCreating ? (
+            <View style={[styles.pathBox, { backgroundColor: colors.surfaceAlt }]}>
+              <Text style={[styles.pathLabel, { color: colors.muted }]}>文件名</Text>
+              <TextInput
+                accessibilityLabel="新建文件相对路径"
+                value={newPathInput}
+                onChangeText={setNewPathInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="例如 notes/plan.md"
+                placeholderTextColor={colors.muted}
+                style={[styles.pathInput, { color: colors.text }]}
+              />
+            </View>
+          ) : null}
 
-        {creating && (
-          <TextInput
-            accessibilityLabel="新建文件相对路径"
-            value={newPath}
-            onChangeText={setNewPath}
-            autoCapitalize="none"
-            placeholder="相对路径，例如 notes/todo.md"
-            placeholderTextColor={colors.muted}
-            style={[
-              styles.pathInput,
-              { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          />
-        )}
-
-        <Text style={[styles.meta, { color: currentBytes > MAX_EDIT_BYTES ? colors.danger : colors.muted }]}>
-          UTF-8 大小：{currentBytes} / {MAX_EDIT_BYTES} 字节（仅限私有工作区相对路径）
-        </Text>
-
-        <TextInput
-          accessibilityLabel="文件正文编辑器"
-          value={content}
-          onChangeText={setContent}
-          multiline
-          textAlignVertical="top"
-          placeholder="在这里输入或编辑文件内容…"
-          placeholderTextColor={colors.muted}
-          style={[
-            styles.editor,
-            { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        />
-
-        {!creating && activePath && (
-          <View style={styles.row}>
+          <View style={[styles.segmentedTrack, { backgroundColor: colors.surfaceAlt }]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="在对话中处理此文件"
-              onPress={() => onAskInChat(`请帮我读取工作区文件 ${activePath} 并总结重点内容`)}
-              style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
+              onPress={() => setViewMode('preview')}
+              style={[
+                styles.segmentedItem,
+                viewMode === 'preview' && { backgroundColor: colors.surface },
+              ]}
             >
-              <Text style={[styles.actionText, { color: colors.accent }]}>
-                在对话中处理此文件
+              <Text
+                style={[
+                  styles.segmentedText,
+                  { color: viewMode === 'preview' ? colors.text : colors.muted },
+                ]}
+              >
+                阅读视图
               </Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="删除当前打开的文件"
-              disabled={busy}
-              onPress={() => handleDelete(activePath)}
+              onPress={() => setViewMode('edit')}
               style={[
-                styles.actionBtn,
-                styles.bordered,
-                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                styles.segmentedItem,
+                viewMode === 'edit' && { backgroundColor: colors.surface },
               ]}
             >
-              <Text style={[styles.actionText, { color: colors.danger }]}>删除文件</Text>
+              <Text
+                style={[
+                  styles.segmentedText,
+                  { color: viewMode === 'edit' ? colors.text : colors.muted },
+                ]}
+              >
+                编辑内容
+              </Text>
             </Pressable>
           </View>
-        )}
-      </ScrollView>
+
+          {notice ? (
+            <View style={[styles.banner, { backgroundColor: colors.accentSoft }]}>
+              <Text style={[styles.bannerText, { color: colors.accent }]}>{notice}</Text>
+            </View>
+          ) : null}
+          {error ? (
+            <View
+              accessibilityRole="alert"
+              style={[styles.banner, { backgroundColor: colors.dangerSoft ?? colors.surfaceAlt }]}
+            >
+              <Text style={[styles.bannerText, { color: colors.danger }]}>{error}</Text>
+            </View>
+          ) : null}
+
+          {viewMode === 'preview' ? (
+            <View style={[styles.previewCard, { backgroundColor: colors.surfaceAlt }]}>
+              <MarkdownView text={content || '（空文件）'} colors={colors} />
+            </View>
+          ) : (
+            <TextInput
+              accessibilityLabel="工作区文件正文编辑器"
+              value={content}
+              onChangeText={setContent}
+              multiline
+              textAlignVertical="top"
+              placeholder="输入文本或 Markdown 内容…"
+              placeholderTextColor={colors.muted}
+              style={[styles.editorArea, { backgroundColor: colors.surfaceAlt, color: colors.text }]}
+            />
+          )}
+
+          <View style={styles.editorMetaRow}>
+            <Text style={[styles.metaHint, { color: colors.muted }]}>
+              大小 {formatSize(currentBytes)}
+            </Text>
+            {editingPath ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="在对话中引用该文件"
+                onPress={() => onAskInChat(`帮我读取并整理 ${editingPath} 的核心内容`)}
+                style={[styles.askBtn, { backgroundColor: colors.accentSoft }]}
+              >
+                <Text style={[styles.askBtnText, { color: colors.accent }]}>发给 AI 整理</Text>
+                <ChevronIcon size={10} color={colors.accent} direction="right" />
+              </Pressable>
+            ) : null}
+          </View>
+        </ScrollView>
+      </View>
     );
   }
 
   return (
     <ScrollView
-      style={[styles.screen, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.content}
+      style={[styles.container, { backgroundColor: groupedBg }]}
+      contentContainerStyle={styles.listContent}
     >
-      <View style={styles.toolbar}>
-        <Text style={[styles.heading, { color: colors.text }]}>私有工作区文件</Text>
+      <View style={styles.topActionRow}>
+        <Text style={[styles.listSummary, { color: colors.muted }]}>
+          本机存储 · 共 {files.length} 个文件
+        </Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="新建工作区文件"
-          disabled={busy}
-          onPress={() => {
-            setCreating(true);
-            setActivePath(null);
-            setNewPath('');
-            setContent('');
-            setError(null);
-            setNotice(null);
-          }}
-          style={[styles.toolBtn, { backgroundColor: colors.accent }]}
+          onPress={startCreate}
+          style={[styles.newFileBtn, { backgroundColor: colors.accentSoft }]}
         >
-          <Text style={styles.primaryText}>+ 新建</Text>
+          <PlusIcon size={13} color={colors.accent} />
+          <Text style={[styles.newFileText, { color: colors.accent }]}>新建笔记</Text>
         </Pressable>
       </View>
 
-      <Text style={[styles.meta, { color: colors.muted }]}>
-        位于 App 私有沙箱目录 workspaces/demo（普通 App UID），与 PRoot/Alpine 中的 /workspace 实时同步。
-      </Text>
-
-      {notice && (
+      {notice ? (
         <View style={[styles.banner, { backgroundColor: colors.accentSoft }]}>
           <Text style={[styles.bannerText, { color: colors.accent }]}>{notice}</Text>
         </View>
-      )}
-      {error && (
+      ) : null}
+      {error ? (
         <View
           accessibilityRole="alert"
-          style={[styles.banner, styles.bordered, { borderColor: colors.danger }]}
+          style={[styles.banner, { backgroundColor: colors.dangerSoft ?? colors.surfaceAlt }]}
         >
           <Text style={[styles.bannerText, { color: colors.danger }]}>{error}</Text>
         </View>
-      )}
+      ) : null}
 
       {files.length === 0 ? (
-        <View
-          style={[
-            styles.emptyCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>工作区还是空的</Text>
-          <Text style={[styles.meta, { color: colors.muted }]}>
-            点上方「+ 新建」写一份笔记，或者先初始化演示 items.csv，再回到对话页让助手用文件工具或 PRoot 命令帮你处理。
+        <View style={[styles.emptyCard, { backgroundColor: colors.surface }]}>
+          <FolderIcon size={28} color={colors.muted} />
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>还没有保存的文件</Text>
+          <Text style={[styles.emptyDesc, { color: colors.muted }]}>
+            点击右上角「新建笔记」，或在对话里让 AI 帮你整理文档并保存。
           </Text>
+          {developerMode ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="初始化演示文件"
+              onPress={initDemoCsv}
+              style={[styles.emptyCta, { backgroundColor: colors.accentSoft }]}
+            >
+              <Text style={[styles.emptyCtaText, { color: colors.accent }]}>初始化演示文件</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : (
-        <View style={styles.list}>
-          {files.map(file => (
+        <View style={[styles.insetCard, { backgroundColor: colors.surface }]}>
+          {files.map((item, idx) => (
             <View
-              key={file.path}
+              key={item.path}
               style={[
-                styles.fileRow,
-                { backgroundColor: colors.surface, borderColor: colors.border },
+                idx === files.length - 1 ? styles.fileRowLast : styles.fileRow,
+                { borderBottomColor: colors.border },
               ]}
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`打开文件 ${file.path}`}
-                onPress={() => openFile(file.path)}
+                accessibilityLabel={`打开文件 ${item.path}`}
+                onPress={() => openFile(item.path)}
                 style={styles.fileMain}
               >
-                <Text style={[styles.fileName, { color: colors.text }]}>{file.path}</Text>
-                <Text style={[styles.fileSize, { color: colors.muted }]}>{file.bytes} B</Text>
+                <View style={[styles.fileIconCircle, { backgroundColor: colors.accentSoft }]}>
+                  <FolderIcon size={15} color={colors.accent} />
+                </View>
+                <View style={styles.fileMeta}>
+                  <Text numberOfLines={1} style={[styles.fileName, { color: colors.text }]}>
+                    {item.path}
+                  </Text>
+                  <Text style={[styles.fileSize, { color: colors.muted }]}>
+                    {formatSize(item.bytes)}
+                  </Text>
+                </View>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`删除文件 ${file.path}`}
-                onPress={() => handleDelete(file.path)}
+                accessibilityLabel={`删除文件 ${item.path}`}
+                onPress={() => confirmDelete(item.path)}
                 style={styles.deleteBtn}
               >
-                <Text style={[styles.deleteText, { color: colors.danger }]}>删除</Text>
+                <Text style={[styles.deleteText, { color: colors.muted }]}>删除</Text>
               </Pressable>
             </View>
           ))}
         </View>
       )}
-
-      <View style={styles.row}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="刷新文件列表"
-          disabled={busy}
-          onPress={loadList}
-          style={[
-            styles.actionBtn,
-            styles.bordered,
-            { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.actionText, { color: colors.text }]}>刷新列表</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="初始化演示 CSV"
-          disabled={busy}
-          onPress={initDemoCsv}
-          style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
-        >
-          <Text style={[styles.actionText, { color: colors.accent }]}>准备演示 CSV</Text>
-        </Pressable>
-      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  content: { padding: 16, gap: 12, paddingBottom: 32 },
-  toolbar: {
+  container: { flex: 1 },
+  listContent: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 32, gap: 12 },
+  topActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    paddingHorizontal: 4,
   },
-  heading: { fontSize: 20, fontWeight: '800' },
-  editorTitle: { flex: 1, fontSize: 15, fontWeight: '700', textAlign: 'center' },
-  toolBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
+  listSummary: { fontSize: 13 },
+  newFileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    gap: 5,
   },
-  toolBtnText: { fontSize: 13, fontWeight: '700' },
-  primaryText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
-  meta: { fontSize: 13, lineHeight: 19 },
-  banner: { borderRadius: 10, padding: 12 },
-  bannerText: { fontSize: 13, lineHeight: 19 },
-  bordered: { borderWidth: 1 },
-  emptyCard: {
-    borderWidth: 1,
+  newFileText: { fontSize: 13, fontWeight: '600' },
+  banner: {
     borderRadius: 14,
-    padding: 18,
-    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  bannerText: { fontSize: 13.5, fontWeight: '500' },
+  emptyCard: {
+    borderRadius: 22,
+    padding: 28,
+    alignItems: 'center',
+    gap: 10,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   emptyTitle: { fontSize: 16, fontWeight: '700' },
-  list: { gap: 8 },
+  emptyDesc: { fontSize: 13.5, lineHeight: 20, textAlign: 'center' },
+  emptyCta: {
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    marginTop: 4,
+  },
+  emptyCtaText: { fontSize: 13.5, fontWeight: '600' },
+  insetCard: {
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
   fileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
     paddingVertical: 12,
-    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
   },
-  fileMain: { flex: 1, gap: 2 },
-  fileName: { fontSize: 15, fontWeight: '600', fontFamily: 'monospace' },
-  fileSize: { fontSize: 12 },
-  deleteBtn: { paddingHorizontal: 8, paddingVertical: 4 },
-  deleteText: { fontSize: 12, fontWeight: '700' },
-  pathInput: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    fontFamily: 'monospace',
+  fileRowLast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 10,
   },
-  editor: {
-    minHeight: 280,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 13,
-    lineHeight: 20,
-    fontFamily: 'monospace',
-  },
-  row: { flexDirection: 'row', gap: 10 },
-  actionBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
+  fileMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  fileIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
   },
-  actionText: { fontSize: 14, fontWeight: '600' },
-  dimmed: { opacity: 0.45 },
+  fileMeta: { flex: 1, gap: 2 },
+  fileName: { fontSize: 14.5, fontWeight: '600' },
+  fileSize: { fontSize: 12 },
+  deleteBtn: { paddingHorizontal: 8, paddingVertical: 6 },
+  deleteText: { fontSize: 12.5 },
+  editorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  softPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    gap: 4,
+  },
+  softPillText: { fontSize: 13.5, fontWeight: '600' },
+  editorTitle: { flex: 1, fontSize: 15, fontWeight: '600', textAlign: 'center' },
+  editorContent: { paddingHorizontal: 18, paddingBottom: 32, gap: 12 },
+  pathBox: {
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  pathLabel: { fontSize: 12, fontWeight: '500' },
+  pathInput: { fontSize: 14.5, padding: 0 },
+  segmentedTrack: {
+    flexDirection: 'row',
+    borderRadius: 16,
+    padding: 3,
+    gap: 4,
+  },
+  segmentedItem: {
+    flex: 1,
+    borderRadius: 13,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  segmentedText: { fontSize: 13.5, fontWeight: '600' },
+  previewCard: {
+    borderRadius: 18,
+    padding: 16,
+    minHeight: 260,
+  },
+  editorArea: {
+    borderRadius: 18,
+    padding: 14,
+    minHeight: 300,
+    fontSize: 14,
+    lineHeight: 21,
+    fontFamily: 'monospace',
+  },
+  editorMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+  },
+  metaHint: { fontSize: 12.5 },
+  askBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    gap: 4,
+  },
+  askBtnText: { fontSize: 13, fontWeight: '600' },
 });
