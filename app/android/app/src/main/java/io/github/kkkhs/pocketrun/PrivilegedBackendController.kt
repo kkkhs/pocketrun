@@ -1,6 +1,8 @@
 package io.github.kkkhs.pocketrun
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Binder
 import android.os.DeadObjectException
 import android.os.IBinder
@@ -38,6 +40,13 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
         val frameTimestampNanos: String,
         val uri: String,
     )
+    data class LiveFrame(
+        val displayId: Int,
+        val width: Int,
+        val height: Int,
+        val frameTimestampNanos: Long,
+        val bitmap: Bitmap,
+    )
     data class UiTreeInfo(
         val displayId: Int,
         val status: String,
@@ -61,6 +70,8 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
     private var lastDisplayFrameDigest: ByteArray? = null
     private var lastDisplayFrameFile: File? = null
     private var lastDisplayFrameInfo: ScreenshotInfo? = null
+    private var lastLiveBitmapDigest: ByteArray? = null
+    private var lastLiveFrame: LiveFrame? = null
     private val capabilityDeathListeners = LinkedHashSet<(CapabilityDeath) -> Unit>()
     private val capabilityDeathExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PocketRun-BackendDeath").apply { isDaemon = true }
@@ -175,6 +186,46 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
 
     fun captureScreenshot(expectedDisplayId: Int, expectedGeneration: Long = queryGeneration()): ScreenshotInfo =
         captureScreenshotOwned(expectedDisplayId, expectedGeneration, taskHostOwned = false)
+
+    fun captureLiveBitmap(expectedDisplayId: Int, expectedGeneration: Long = queryGeneration()): LiveFrame {
+        val snapshot = querySession(expectedDisplayId, expectedGeneration)
+        val memory = snapshot.service.captureScreenshot(expectedDisplayId)
+            ?: error("后端没有返回截图。")
+        val packet = memory.use { ScreenshotCodec.fromSharedMemory(it, expectedDisplayId) }
+        require(packet.displayId == expectedDisplayId) { "截图 displayId 已失效。" }
+        require(packet.width == DISPLAY_WIDTH && packet.height == DISPLAY_HEIGHT && packet.frameTimestampNanos > 0) {
+            "截图尺寸或时间戳无效。"
+        }
+        require(packet.jpeg.size in 1..ScreenshotCodec.MAX_JPEG_BYTES) { "截图超过 2 MiB。" }
+        val digest = MessageDigest.getInstance("SHA-256").digest(packet.jpeg)
+        synchronized(lock) {
+            checkSessionLocked(snapshot)
+            val prevDigest = lastLiveBitmapDigest
+            val prevFrame = lastLiveFrame
+            if (prevDigest != null && prevFrame != null &&
+                prevFrame.displayId == packet.displayId &&
+                !prevFrame.bitmap.isRecycled &&
+                prevDigest.contentEquals(digest)
+            ) {
+                return prevFrame
+            }
+        }
+        val bitmap = BitmapFactory.decodeByteArray(packet.jpeg, 0, packet.jpeg.size)
+            ?: error("无法解码虚拟屏画面。")
+        val frame = LiveFrame(
+            displayId = packet.displayId,
+            width = packet.width,
+            height = packet.height,
+            frameTimestampNanos = packet.frameTimestampNanos,
+            bitmap = bitmap,
+        )
+        return synchronized(lock) {
+            checkSessionLocked(snapshot)
+            lastLiveBitmapDigest = digest
+            lastLiveFrame = frame
+            frame
+        }
+    }
 
     fun captureTaskHostScreenshot(expectedDisplayId: Int, expectedGeneration: Long): ScreenshotInfo =
         captureScreenshotOwned(expectedDisplayId, expectedGeneration, taskHostOwned = true)
@@ -400,6 +451,8 @@ class PrivilegedBackendController(private val context: Context) : Closeable {
         lastDisplayFrameDigest = null
         lastDisplayFrameFile = null
         lastDisplayFrameInfo = null
+        lastLiveBitmapDigest = null
+        lastLiveFrame = null
         try { frameCaches.clear() }
         catch (error: IOException) { Log.e(TAG, "Owned screenshot cache cleanup failed", error) }
     }

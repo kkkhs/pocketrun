@@ -1,0 +1,24 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_ask"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_quick_ask_short"
+        android:shortcutLongLabel="@string/shortcut_quick_ask_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.github.kkkhs.pocketrun"
+            android:targetClass="io.github.kkkhs.pocketrun.QuickPromptActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_phone_twin"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_twin_short"
+        android:shortcutLongLabel="@string/shortcut_twin_long">
+        <intent
+            android:action="io.github.kkkhs.pocketrun.OPEN_PHONE_TWIN"
+            android:targetPackage="io.github.kkkhs.pocketrun"
+            android:targetClass="io.github.kkkhs.pocketrun.MainActivity" />
+    </shortcut>
+</shortcuts>

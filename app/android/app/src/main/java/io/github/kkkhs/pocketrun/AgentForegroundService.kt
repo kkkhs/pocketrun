@@ -15,13 +15,19 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
 
 /**
- * Lightweight foreground keep-alive service while an AI turn is executing.
- * Prevents OEM background freezing during multi-step app automation or long streaming
- * and posts a concise completion alert when the task finishes.
+ * Foreground keep-alive & interactive status-bar progress service while an AI turn is executing.
+ * Supports:
+ * - Live progress bar + chronometer + step counter in the notification shade
+ * - 1-tap "停止" action directly from the notification bar
+ * - High-priority "允许执行 / 拒绝" approval actions bound to the exact requestNonce
  */
 class AgentForegroundService : Service() {
+    private val actionExecutor = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-NotifAction") }
+    @Volatile private var startedAtMillis: Long = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -30,31 +36,76 @@ class AgentForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         when (intent?.action) {
+            ACTION_CANCEL_TURN -> {
+                val app = application as? MainApplication
+                actionExecutor.execute {
+                    runCatching {
+                        kotlinx.coroutines.runBlocking {
+                            app?.runtime?.agent?.cancelChatTurn()
+                        }
+                    }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_APPROVE_TOOL, ACTION_REJECT_TOOL -> {
+                val nonce = intent.getStringExtra(EXTRA_APPROVAL_NONCE).orEmpty()
+                val approve = intent.action == ACTION_APPROVE_TOOL
+                manager?.cancel(APPROVAL_ID)
+                if (nonce.isNotBlank()) {
+                    val app = application as? MainApplication
+                    actionExecutor.execute {
+                        runCatching {
+                            kotlinx.coroutines.runBlocking {
+                                app?.runtime?.agent?.decideApproval(nonce, approve)
+                            }
+                        }
+                    }
+                }
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 val notifyDone = intent.getBooleanExtra(EXTRA_NOTIFY_DONE, false)
                 val doneTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                 val doneBody = intent.getStringExtra(EXTRA_BODY).orEmpty()
+                startedAtMillis = 0L
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(ONGOING_ID)
+                manager?.cancel(ONGOING_ID)
+                manager?.cancel(APPROVAL_ID)
                 if (notifyDone && doneTitle.isNotBlank() && hasNotificationPermission(this)) {
                     postDoneNotification(doneTitle, doneBody)
                 }
+                PocketRunTileService.requestRefresh(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
             else -> {
+                if (startedAtMillis <= 0L) startedAtMillis = System.currentTimeMillis()
                 val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "PocketRun 正在运行" }
                 val body = intent?.getStringExtra(EXTRA_BODY).orEmpty().ifBlank { "正在为你处理当前任务…" }
-                startForegroundCompat(buildOngoingNotification(title, body))
+                val steps = intent?.getIntExtra(EXTRA_STEPS, 0) ?: 0
+                val approvalNonce = intent?.getStringExtra(EXTRA_APPROVAL_NONCE).orEmpty()
+                val approvalSummary = intent?.getStringExtra(EXTRA_APPROVAL_SUMMARY).orEmpty()
+                startForegroundCompat(buildOngoingNotification(title, body, steps, approvalNonce.isNotBlank()))
+                if (approvalNonce.isNotBlank() && hasNotificationPermission(this)) {
+                    postApprovalNotification(approvalNonce, approvalSummary.ifBlank { body })
+                } else {
+                    manager?.cancel(APPROVAL_ID)
+                }
+                PocketRunTileService.requestRefresh(this)
                 return START_NOT_STICKY
             }
         }
     }
 
     override fun onDestroy() {
+        startedAtMillis = 0L
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(ONGOING_ID)
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        manager?.cancel(ONGOING_ID)
+        manager?.cancel(APPROVAL_ID)
+        actionExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -79,17 +130,68 @@ class AgentForegroundService : Service() {
         )
     }
 
-    private fun buildOngoingNotification(title: String, body: String): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ONGOING)
+    private fun serviceActionIntent(action: String, requestCode: Int, nonce: String = ""): PendingIntent {
+        val intent = Intent(this, AgentForegroundService::class.java).apply {
+            this.action = action
+            if (nonce.isNotBlank()) putExtra(EXTRA_APPROVAL_NONCE, nonce)
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildOngoingNotification(
+        title: String,
+        body: String,
+        steps: Int,
+        waitingApproval: Boolean,
+    ): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(R.drawable.ic_stat_pocketrun)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openAppIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "停止任务", serviceActionIntent(ACTION_CANCEL_TURN, 310))
+
+        if (startedAtMillis > 0L) {
+            builder.setWhen(startedAtMillis).setUsesChronometer(true)
+        }
+        if (steps > 0) {
+            builder.setSubText("已执行 $steps 步")
+        }
+        if (waitingApproval) {
+            builder.setProgress(0, 0, false)
+        } else {
+            builder.setProgress(100, 0, true)
+        }
+        return builder.build()
+    }
+
+    private fun postApprovalNotification(nonce: String, summary: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val notification = NotificationCompat.Builder(this, CHANNEL_APPROVAL)
+            .setSmallIcon(R.drawable.ic_stat_pocketrun)
+            .setContentTitle("PocketRun 需要你的确认")
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "允许执行", serviceActionIntent(ACTION_APPROVE_TOOL, 311, nonce))
+            .addAction(0, "拒绝", serviceActionIntent(ACTION_REJECT_TOOL, 312, nonce))
             .build()
+        manager.notify(APPROVAL_ID, notification)
+    }
 
     private fun postDoneNotification(title: String, body: String) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -97,6 +199,7 @@ class AgentForegroundService : Service() {
             .setSmallIcon(R.drawable.ic_stat_pocketrun)
             .setContentTitle(title)
             .setContentText(body.ifBlank { "点击查看处理结果" })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "点击查看处理结果" }))
             .setContentIntent(openAppIntent())
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -110,11 +213,20 @@ class AgentForegroundService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ONGOING,
-                "后台任务运行中",
+                "后台任务进度条",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "保持 AI 任务在后台稳定运行并展示进度"
+                description = "保持 AI 任务在后台稳定运行并在任务栏展示实时进度"
                 setShowBadge(false)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_APPROVAL,
+                "工具审批提醒",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "敏感操作等待确认时弹出，可在通知栏直接允许或拒绝"
             },
         )
         manager.createNotificationChannel(
@@ -123,28 +235,48 @@ class AgentForegroundService : Service() {
                 "任务完成提醒",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "AI 任务在后台完成或需要确认时提醒"
+                description = "AI 任务在后台完成或暂停时提醒"
             },
         )
     }
 
     companion object {
         private const val CHANNEL_ONGOING = "pocketrun_agent_ongoing"
+        private const val CHANNEL_APPROVAL = "pocketrun_agent_approval"
         private const val CHANNEL_DONE = "pocketrun_agent_done"
         private const val ONGOING_ID = 4201
         private const val DONE_ID = 4202
+        private const val APPROVAL_ID = 4203
         private const val ACTION_UPDATE = "io.github.kkkhs.pocketrun.action.AGENT_UPDATE"
         private const val ACTION_STOP = "io.github.kkkhs.pocketrun.action.AGENT_STOP"
+        private const val ACTION_CANCEL_TURN = "io.github.kkkhs.pocketrun.action.AGENT_CANCEL_TURN"
+        private const val ACTION_APPROVE_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_APPROVE_TOOL"
+        private const val ACTION_REJECT_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_REJECT_TOOL"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_BODY = "body"
+        private const val EXTRA_STEPS = "steps"
+        private const val EXTRA_APPROVAL_NONCE = "approval_nonce"
+        private const val EXTRA_APPROVAL_SUMMARY = "approval_summary"
         private const val EXTRA_NOTIFY_DONE = "notify_done"
 
-        fun update(context: Context, title: String, body: String) {
+        fun update(
+            context: Context,
+            title: String,
+            body: String,
+            steps: Int = 0,
+            approvalNonce: String? = null,
+            approvalSummary: String? = null,
+        ) {
             runCatching {
                 val intent = Intent(context, AgentForegroundService::class.java).apply {
                     action = ACTION_UPDATE
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_BODY, body)
+                    putExtra(EXTRA_STEPS, steps)
+                    if (!approvalNonce.isNullOrBlank()) {
+                        putExtra(EXTRA_APPROVAL_NONCE, approvalNonce)
+                        putExtra(EXTRA_APPROVAL_SUMMARY, approvalSummary.orEmpty())
+                    }
                 }
                 ContextCompat.startForegroundService(context, intent)
             }

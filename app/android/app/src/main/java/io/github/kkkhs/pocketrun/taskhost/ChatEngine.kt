@@ -86,6 +86,7 @@ internal class ChatEngine(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val approveByPolicy: ((String) -> Boolean)? = null,
     private val onLifecycleChange: ((ChatPhase, String?, Int) -> Unit)? = null,
+    private val onStateChange: ((ChatRuntimeStatus) -> Unit)? = null,
 ) : Closeable {
     private val lock = Any()
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "PocketRun-ChatEngine") }
@@ -348,6 +349,7 @@ internal class ChatEngine(
                     if (expected == generation && phase == ChatPhase.STREAMING && chunk.isNotEmpty()) {
                         if (streamingText.length + chunk.length <= MAX_STREAM_CHARS) {
                             streamingText.append(chunk)
+                            emitStateLocked()
                         }
                     }
                 }
@@ -371,6 +373,7 @@ internal class ChatEngine(
                                         streamingText = StringBuilder(
                                             "网络波动，${delaySec} 秒后自动重连（第 $retryAttempts/$MAX_NETWORK_RETRIES 次）…",
                                         )
+                                        emitStateLocked()
                                     } else {
                                         stopLocked(ChatPhase.FAILED, "MODEL_TRANSPORT_ERROR", "连接模型服务失败，请检查网络或配置。")
                                     }
@@ -501,6 +504,7 @@ internal class ChatEngine(
                 status = "succeeded",
                 summary = briefTraceSummary(settled),
             )
+            emitStateLocked()
             results += ContentBlockParam.ofToolResult(
                 ToolResultBlockParam.builder()
                     .toolUseId(modelTools[toolIndex].id())
@@ -623,7 +627,13 @@ internal class ChatEngine(
         emitLifecycleLocked(friendlyMessage)
     }
 
+    private fun emitStateLocked() {
+        val stateListener = onStateChange ?: return
+        runCatching { stateListener(snapshot()) }
+    }
+
     private fun emitLifecycleLocked(detail: String?) {
+        emitStateLocked()
         val listener = onLifecycleChange ?: return
         val key = Triple(phase, detail, activeTools.size)
         if (key == lastReportedLifecycle) return
