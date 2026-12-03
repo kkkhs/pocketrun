@@ -65,16 +65,40 @@ class AgentForegroundService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_RUN_SCHEDULED_TASK -> {
+                if (startedAtMillis <= 0L) startedAtMillis = System.currentTimeMillis()
+                val taskId = intent.getStringExtra(EXTRA_SCHEDULED_TASK_ID).orEmpty()
+                startForegroundCompat(
+                    buildOngoingNotification(
+                        title = "PocketRun 定时助手启动中",
+                        body = "正在唤醒后台定时任务…",
+                        steps = 0,
+                        waitingApproval = false,
+                    ),
+                )
+                val app = application as? MainApplication
+                actionExecutor.execute {
+                    runCatching {
+                        kotlinx.coroutines.runBlocking {
+                            app?.runtime?.agent?.runDueScheduledTasks(taskId.ifBlank { null })
+                        }
+                    }.onFailure {
+                        stop(applicationContext, notifyDone = false)
+                    }
+                }
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 val notifyDone = intent.getBooleanExtra(EXTRA_NOTIFY_DONE, false)
                 val doneTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
                 val doneBody = intent.getStringExtra(EXTRA_BODY).orEmpty()
+                val doneConvId = intent.getStringExtra(EXTRA_CONVERSATION_ID).orEmpty().ifBlank { null }
                 startedAtMillis = 0L
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 manager?.cancel(ONGOING_ID)
                 manager?.cancel(APPROVAL_ID)
                 if (notifyDone && doneTitle.isNotBlank() && hasNotificationPermission(this)) {
-                    postDoneNotification(doneTitle, doneBody)
+                    postDoneNotification(doneTitle, doneBody, doneConvId)
                 }
                 PocketRunTileService.requestRefresh(this)
                 stopSelf()
@@ -118,13 +142,17 @@ class AgentForegroundService : Service() {
         ServiceCompat.startForeground(this, ONGOING_ID, notification, type)
     }
 
-    private fun openAppIntent(): PendingIntent {
+    private fun openAppIntent(conversationId: String? = null): PendingIntent {
         val launch = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (!conversationId.isNullOrBlank()) {
+                putExtra(MainActivity.EXTRA_OPEN_CONVERSATION_ID, conversationId)
+            }
         }
+        val reqCode = if (conversationId.isNullOrBlank()) 301 else 302
         return PendingIntent.getActivity(
             this,
-            301,
+            reqCode,
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -193,14 +221,14 @@ class AgentForegroundService : Service() {
         manager.notify(APPROVAL_ID, notification)
     }
 
-    private fun postDoneNotification(title: String, body: String) {
+    private fun postDoneNotification(title: String, body: String, conversationId: String? = null) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val notification = NotificationCompat.Builder(this, CHANNEL_DONE)
             .setSmallIcon(R.drawable.ic_stat_pocketrun)
             .setContentTitle(title)
             .setContentText(body.ifBlank { "点击查看处理结果" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "点击查看处理结果" }))
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(conversationId))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
@@ -252,12 +280,25 @@ class AgentForegroundService : Service() {
         private const val ACTION_CANCEL_TURN = "io.github.kkkhs.pocketrun.action.AGENT_CANCEL_TURN"
         private const val ACTION_APPROVE_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_APPROVE_TOOL"
         private const val ACTION_REJECT_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_REJECT_TOOL"
+        private const val ACTION_RUN_SCHEDULED_TASK = "io.github.kkkhs.pocketrun.action.RUN_SCHEDULED_TASK"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_BODY = "body"
         private const val EXTRA_STEPS = "steps"
         private const val EXTRA_APPROVAL_NONCE = "approval_nonce"
         private const val EXTRA_APPROVAL_SUMMARY = "approval_summary"
         private const val EXTRA_NOTIFY_DONE = "notify_done"
+        private const val EXTRA_SCHEDULED_TASK_ID = "scheduled_task_id"
+        private const val EXTRA_CONVERSATION_ID = "conversation_id"
+
+        fun runScheduledTask(context: Context, taskId: String) {
+            runCatching {
+                val intent = Intent(context, AgentForegroundService::class.java).apply {
+                    action = ACTION_RUN_SCHEDULED_TASK
+                    putExtra(EXTRA_SCHEDULED_TASK_ID, taskId)
+                }
+                ContextCompat.startForegroundService(context, intent)
+            }
+        }
 
         fun update(
             context: Context,
@@ -282,13 +323,22 @@ class AgentForegroundService : Service() {
             }
         }
 
-        fun stop(context: Context, notifyDone: Boolean = false, title: String = "", body: String = "") {
+        fun stop(
+            context: Context,
+            notifyDone: Boolean = false,
+            title: String = "",
+            body: String = "",
+            conversationId: String? = null,
+        ) {
             runCatching {
                 val intent = Intent(context, AgentForegroundService::class.java).apply {
                     action = ACTION_STOP
                     putExtra(EXTRA_NOTIFY_DONE, notifyDone)
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_BODY, body)
+                    if (!conversationId.isNullOrBlank()) {
+                        putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                    }
                 }
                 context.startService(intent)
             }

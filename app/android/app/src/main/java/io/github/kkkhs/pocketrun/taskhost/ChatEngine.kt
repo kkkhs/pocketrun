@@ -43,6 +43,9 @@ internal enum class ChatApprovalMode(val wireName: String) {
             PocketRunTool.APP_LIST_APPS.wireName,
             PocketRunTool.APP_OPEN.wireName,
             PocketRunTool.APP_OBSERVE.wireName,
+            PocketRunTool.WEB_SEARCH.wireName,
+            PocketRunTool.WEB_FETCH.wireName,
+            PocketRunTool.SCHEDULE_LIST.wireName,
         )
 
         fun fromWireName(value: String?): ChatApprovalMode = when (value?.trim()?.lowercase()) {

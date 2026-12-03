@@ -389,3 +389,100 @@ fun GridAppsIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) 
         drawRoundRect(color, Offset(w * 0.56f, h * 0.56f), box, r, Stroke(sw))
     }
 }
+
+@Composable
+fun ClockIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val r = w * 0.38f
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        drawCircle(color = color, radius = r, center = Offset(cx, cy), style = Stroke(sw))
+        drawLine(color, Offset(cx, cy), Offset(cx, cy - r * 0.58f), sw, StrokeCap.Round)
+        drawLine(color, Offset(cx, cy), Offset(cx + r * 0.48f, cy + r * 0.18f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun GlobeIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.1f
+        val r = w * 0.38f
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        drawCircle(color = color, radius = r, center = Offset(cx, cy), style = Stroke(sw))
+        drawOval(
+            color = color,
+            topLeft = Offset(cx - r * 0.45f, cy - r),
+            size = Size(r * 0.9f, r * 2f),
+            style = Stroke(sw * 0.85f),
+        )
+        drawLine(color, Offset(cx - r, cy), Offset(cx + r, cy), sw * 0.85f, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun PlayIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.24f, h * 0.18f)
+            lineTo(w * 0.84f, h * 0.5f)
+            lineTo(w * 0.24f, h * 0.82f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}
+
+@Composable
+fun ArrowDownIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.13f
+        drawLine(color, Offset(w * 0.5f, h * 0.2f), Offset(w * 0.5f, h * 0.78f), sw, StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.24f, h * 0.54f)
+            lineTo(w * 0.5f, h * 0.8f)
+            lineTo(w * 0.76f, h * 0.54f)
+        }
+        drawPath(head, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+fun InboxIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.1f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val box = Path().apply {
+            moveTo(w * 0.2f, h * 0.2f)
+            lineTo(w * 0.8f, h * 0.2f)
+            lineTo(w * 0.88f, h * 0.56f)
+            lineTo(w * 0.88f, h * 0.78f)
+            quadraticTo(w * 0.88f, h * 0.84f, w * 0.8f, h * 0.84f)
+            lineTo(w * 0.2f, h * 0.84f)
+            quadraticTo(w * 0.12f, h * 0.84f, w * 0.12f, h * 0.78f)
+            lineTo(w * 0.12f, h * 0.56f)
+            close()
+        }
+        drawPath(box, color, style = stroke)
+        val tray = Path().apply {
+            moveTo(w * 0.14f, h * 0.56f)
+            lineTo(w * 0.36f, h * 0.56f)
+            lineTo(w * 0.42f, h * 0.68f)
+            lineTo(w * 0.58f, h * 0.68f)
+            lineTo(w * 0.64f, h * 0.56f)
+            lineTo(w * 0.86f, h * 0.56f)
+        }
+        drawPath(tray, color, style = stroke)
+    }
+}

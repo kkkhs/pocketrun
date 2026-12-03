@@ -88,6 +88,7 @@ import figureStyles from '@site/src/css/tutorial-figures.module.css';
 | [第 16 章：让 AI 在后台虚拟屏操控任意第三方 App](chapter-16.md) | 怎么让 AI 真正打开、看懂并点击滑动手机上的其他 App？ | 扩展 UID 2000 虚拟屏通用 App 工具（含中文输入与平滑滑动）、对话内嵌实时预览窗、断网自动重试与免费模型预设 |
 | [第 17 章：把 PocketRun 打磨成真正高级的移动端 AI Agent 产品](chapter-17.md) | 怎么去掉工程师表单味，并在真机上打磨出稳定丝滑的消费级 Agent 体验？ | Logo B2「双屏星轨」与自适应/单色图标、60fps 流式 Markdown、零闪烁双缓冲手机分身、200 步长任务与断点续跑、Android 13 无线调试自愈与一键重连 |
 | [第 18 章：剥离 React Native 转向纯原生 Jetpack Compose](chapter-18.md) | 内核全在 Kotlin，如何彻底去掉 RN 壳并面向高可用与 SaaS 演进？ | 纯 Kotlin + Jetpack Compose 重写 UI、`StateFlow` 零轮询直推、内存直出虚拟屏帧、R8 裁剪（APK `27 MB → 7.9 MB`）与高可用/SaaS 架构蓝图 |
+| [第 19 章：移动端 Super Agent 与今日动态中心](chapter-19.md) | 怎样从问答升级为主动联网、定时干活并集中汇报的个人 Agent？ | 零依赖 `web.search` / 防 SSRF `web.fetch`、加密定时任务 + `AlarmManager` 自主唤醒、「今日动态」收件箱、虚拟屏 `DISPLAY_IME_POLICY_HIDE` 隔离与流式防抢滑回底 |
 
 :::tip 阅读建议
 - **只想先懂原理**：按第 1 章到第 13 章顺着读下来就行。每章都会用你熟悉的 React / TypeScript 概念做类比，再带你走一遍真实源码，**不装环境也能完全读懂**。想先鸟瞰全局，可以先花 5 分钟看看[系统全景](architecture.md)。

@@ -13,6 +13,9 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import io.github.kkkhs.pocketrun.taskhost.AgentInboxCodec
+import io.github.kkkhs.pocketrun.taskhost.AgentInboxItem
+import io.github.kkkhs.pocketrun.taskhost.AgentInboxStore
 import io.github.kkkhs.pocketrun.taskhost.AndroidHostReadiness
 import io.github.kkkhs.pocketrun.taskhost.AndroidTaskCapabilities
 import io.github.kkkhs.pocketrun.taskhost.AppUiDecision
@@ -25,6 +28,8 @@ import io.github.kkkhs.pocketrun.taskhost.CleanupState
 import io.github.kkkhs.pocketrun.taskhost.ConversationStore
 import io.github.kkkhs.pocketrun.taskhost.DisplayTarget
 import io.github.kkkhs.pocketrun.taskhost.HostBusyException
+import io.github.kkkhs.pocketrun.taskhost.InboxItemKind
+import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
 import io.github.kkkhs.pocketrun.taskhost.MemoryCodec
 import io.github.kkkhs.pocketrun.taskhost.MemorySnapshot
 import io.github.kkkhs.pocketrun.taskhost.MemoryStore
@@ -34,6 +39,9 @@ import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
 import io.github.kkkhs.pocketrun.taskhost.ModelProtocol
 import io.github.kkkhs.pocketrun.taskhost.ModelSettings
 import io.github.kkkhs.pocketrun.taskhost.ModelTransports
+import io.github.kkkhs.pocketrun.taskhost.ScheduleKind
+import io.github.kkkhs.pocketrun.taskhost.ScheduledTask
+import io.github.kkkhs.pocketrun.taskhost.ScheduledTaskStore
 import io.github.kkkhs.pocketrun.taskhost.SingleTaskContext
 import io.github.kkkhs.pocketrun.taskhost.TaskHost
 import io.github.kkkhs.pocketrun.taskhost.TaskHostBackendDeath
@@ -45,6 +53,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ModelConfigUi(
     val endpoint: String = ModelSettings.DEFAULT.endpoint,
@@ -81,7 +90,8 @@ enum class ThemePreference(val wireName: String, val label: String) {
  * via push-driven StateFlows (zero 50ms JS bridge polling, zero JSON round-trips for streaming).
  */
 internal class PocketRunController(private val context: Context) : Closeable {
-    private val adapter = AndroidTaskCapabilities(context)
+    private val scheduledTaskStore = ScheduledTaskStore(context, onChanged = ::onScheduledTasksChanged)
+    private val adapter = AndroidTaskCapabilities(context, scheduledTaskRepository = scheduledTaskStore)
     private val host = TaskHost(adapter, approvalTtlMillis = 120_000L)
     private val task = SingleTaskContext(host)
     private val modelStore = ModelCredentialStore(context)
@@ -89,9 +99,19 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val chatPrefs = context.getSharedPreferences("pocketrun_chat_prefs", Context.MODE_PRIVATE)
     private val memoryStore = MemoryStore(context)
     private val conversationStore = ConversationStore(context)
+    private val inboxStore = AgentInboxStore(context)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-Controller") }
     private val backendDeathWorker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-BackendDeath") }
     @Volatile private var disposed = false
+    @Volatile private var activeScheduledRun: ActiveScheduledRun? = null
+
+    private data class ActiveScheduledRun(
+        val taskId: String,
+        val title: String,
+        val previousApprovalMode: ChatApprovalMode,
+        val isBackground: Boolean,
+        val completion: CompletableDeferred<ChatRuntimeStatus>,
+    )
 
     private val _chatRuntime = MutableStateFlow(
         ChatRuntimeStatus(
@@ -132,6 +152,12 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     private val _workspaceFiles = MutableStateFlow<List<WorkspaceFileItem>>(emptyList())
     val workspaceFiles: StateFlow<List<WorkspaceFileItem>> = _workspaceFiles.asStateFlow()
+
+    private val _scheduledTasks = MutableStateFlow<List<ScheduledTask>>(emptyList())
+    val scheduledTasks: StateFlow<List<ScheduledTask>> = _scheduledTasks.asStateFlow()
+
+    private val _inboxItems = MutableStateFlow<List<AgentInboxItem>>(emptyList())
+    val inboxItems: StateFlow<List<AgentInboxItem>> = _inboxItems.asStateFlow()
 
     private val _readiness = MutableStateFlow(
         AndroidHostReadiness(
@@ -174,6 +200,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
         refreshConversationsLocked(selectFirstIfEmpty = true)
         refreshMemoryLocked()
         refreshWorkspaceFilesLocked()
+        refreshScheduledTasksLocked(syncAlarm = true)
+        refreshInboxLocked()
         _readiness.value = adapter.readiness()
         _chatRuntime.value = chatEngine.state()
         _bootstrapped.value = true
@@ -184,6 +212,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
         refreshConversationsLocked(selectFirstIfEmpty = false)
         refreshMemoryLocked()
         refreshWorkspaceFilesLocked()
+        refreshScheduledTasksLocked(syncAlarm = false)
+        refreshInboxLocked()
         _readiness.value = adapter.readiness()
     }
 
@@ -205,6 +235,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
         }
         val conv = conversationStore.get(conversationId)
         _activeConversation.value = conv
+        _inboxItems.value = runCatching { inboxStore.markConversationRead(conversationId) }
+            .getOrDefault(_inboxItems.value)
     }
 
     suspend fun createNewConversation() = runSerialized {
@@ -234,6 +266,20 @@ internal class PocketRunController(private val context: Context) : Closeable {
         includeMemory: Boolean,
         activity: Activity?,
     ): ChatRuntimeStatus = runSerialized {
+        sendChatMessageLocked(
+            requestedConversationId = _activeConversation.value?.id,
+            prompt = prompt,
+            includeMemory = includeMemory,
+            activity = activity,
+        )
+    }
+
+    private fun sendChatMessageLocked(
+        requestedConversationId: String?,
+        prompt: String,
+        includeMemory: Boolean,
+        activity: Activity?,
+    ): ChatRuntimeStatus {
         check(!disposed) { "对话模块已关闭。" }
         check(Build.VERSION.SDK_INT >= 26) { "需要 Android 8.0 及以上系统。" }
         seedBuildDefaultModelIfNeeded()
@@ -262,23 +308,161 @@ internal class PocketRunController(private val context: Context) : Closeable {
         }
         val localClock = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", java.util.Locale.CHINA).format(java.util.Date())
         val timeZone = java.util.TimeZone.getDefault().id
-        val observation = "localDateTime=$localClock [$timeZone]; androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceSummary]; " +
+        val enabledTasks = _scheduledTasks.value.count { it.enabled }
+        val observation = "localDateTime=$localClock [$timeZone]; webSearchReady=true; scheduledTasksEnabled=$enabledTasks; " +
+            "androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceSummary]; " +
             "linuxReady=${ready.linuxReady} (autoPreparesOnFirstRun=true); " +
             "displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}" +
             "$appStoreHint; approvalMode=${chatEngine.approvalMode().wireName}"
         val source = ModelTransports.create(credential, ModelMode.CHAT)
-        val requestedId = _activeConversation.value?.id
         try {
-            val status = chatEngine.send(requestedId, prompt, source, observation, memorySelection)
+            val status = chatEngine.send(requestedConversationId, prompt, source, observation, memorySelection)
             _chatRuntime.value = status
             refreshConversationsLocked(selectFirstIfEmpty = false, forceSelectId = status.conversationId)
-            status
+            return status
         } catch (error: HostBusyException) {
             source.close()
             throw IllegalStateException("当前已有任务正在执行，请等待完成或先取消。")
         } catch (error: Exception) {
             source.close()
             throw IllegalStateException(friendlyChatError(error))
+        }
+    }
+
+    suspend fun createScheduledTask(
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int = 4,
+    ): ScheduledTask = runSerialized {
+        scheduledTaskStore.create(
+            title = title,
+            prompt = prompt,
+            scheduleKind = scheduleKind,
+            hour = hour,
+            minute = minute,
+            intervalHours = intervalHours,
+        )
+    }
+
+    suspend fun toggleScheduledTask(taskId: String, enabled: Boolean): List<ScheduledTask> = runSerialized {
+        scheduledTaskStore.setEnabled(taskId, enabled)
+    }
+
+    suspend fun deleteScheduledTask(taskId: String): List<ScheduledTask> = runSerialized {
+        scheduledTaskStore.delete(taskId)
+    }
+
+    suspend fun markInboxItemStatus(itemId: String, status: InboxItemStatus): List<AgentInboxItem> = runSerialized {
+        inboxStore.markStatus(itemId, status).also { _inboxItems.value = it }
+    }
+
+    suspend fun markAllInboxRead(): List<AgentInboxItem> = runSerialized {
+        inboxStore.markAllRead().also { _inboxItems.value = it }
+    }
+
+    suspend fun deleteInboxItem(itemId: String): List<AgentInboxItem> = runSerialized {
+        inboxStore.delete(itemId).also { _inboxItems.value = it }
+    }
+
+    suspend fun clearDoneInboxItems(): List<AgentInboxItem> = runSerialized {
+        inboxStore.clearDone().also { _inboxItems.value = it }
+    }
+
+    suspend fun runScheduledTaskNow(taskId: String, activity: Activity?): String {
+        val started = runSerialized {
+            startScheduledTaskLocked(taskId = taskId, isBackground = false, activity = activity)
+        }
+        return started.first
+    }
+
+    suspend fun runDueScheduledTasks(triggerTaskId: String?) {
+        val dueIds = runSerialized {
+            seedBuildDefaultModelIfNeeded()
+            refreshScheduledTasksLocked(syncAlarm = false)
+            val now = System.currentTimeMillis()
+            val all = scheduledTaskStore.list()
+            val target = triggerTaskId?.let { id -> all.firstOrNull { it.id == id && it.enabled } }
+            val due = all.filter { it.enabled && it.nextRunAtMillis in 1..(now + 90_000L) }
+                .sortedBy { it.nextRunAtMillis }
+            buildList {
+                if (target != null) add(target.id)
+                due.forEach { if (it.id !in this) add(it.id) }
+            }
+        }
+        if (dueIds.isEmpty()) {
+            runSerialized { refreshScheduledTasksLocked(syncAlarm = true) }
+            AgentForegroundService.stop(context, notifyDone = false)
+            return
+        }
+        for (taskId in dueIds) {
+            val started = runCatching {
+                runSerialized {
+                    startScheduledTaskLocked(taskId = taskId, isBackground = true, activity = null)
+                }
+            }.getOrNull() ?: continue
+            // Wait up to 3 minutes for the scheduled briefing turn to settle before releasing FGS.
+            withTimeoutOrNull(180_000L) { started.second.await() }
+        }
+        runSerialized { refreshScheduledTasksLocked(syncAlarm = true) }
+    }
+
+    private fun startScheduledTaskLocked(
+        taskId: String,
+        isBackground: Boolean,
+        activity: Activity?,
+    ): Pair<String, CompletableDeferred<ChatRuntimeStatus>> {
+        if (chatEngine.isActive()) {
+            throw IllegalStateException("当前已有对话任务正在执行，请等待完成或先取消。")
+        }
+        val scheduled = scheduledTaskStore.get(taskId)
+            ?: throw IllegalStateException("定时任务不存在。")
+        val credential = modelStore.load()
+        if (credential == null) {
+            scheduledTaskStore.recordCompletion(
+                id = taskId,
+                succeeded = false,
+                summary = "未配置模型 API Key，请先在「设置」中保存。",
+                conversationId = null,
+            )
+            throw IllegalStateException("请先在「设置」中保存模型地址、模型名和 API Key。")
+        }
+        scheduledTaskStore.markRunning(taskId)
+        val convTitle = "「定时」${scheduled.title}".take(36)
+        val conversation = conversationStore.create(convTitle)
+        val prevMode = chatEngine.approvalMode()
+        if (prevMode == ChatApprovalMode.ASK_SENSITIVE) {
+            chatEngine.setApprovalMode(ChatApprovalMode.AUTO_SAFE)
+        }
+        val deferred = CompletableDeferred<ChatRuntimeStatus>()
+        activeScheduledRun = ActiveScheduledRun(
+            taskId = scheduled.id,
+            title = scheduled.title,
+            previousApprovalMode = prevMode,
+            isBackground = isBackground,
+            completion = deferred,
+        )
+        try {
+            sendChatMessageLocked(
+                requestedConversationId = conversation.id,
+                prompt = scheduled.prompt,
+                includeMemory = true,
+                activity = activity,
+            )
+            return conversation.id to deferred
+        } catch (error: Throwable) {
+            chatEngine.setApprovalMode(prevMode)
+            activeScheduledRun = null
+            scheduledTaskStore.recordCompletion(
+                id = scheduled.id,
+                succeeded = false,
+                summary = error.message.orEmpty().ifBlank { "启动失败" },
+                conversationId = conversation.id,
+            )
+            deferred.completeExceptionally(error)
+            throw error
         }
     }
 
@@ -464,11 +648,79 @@ internal class PocketRunController(private val context: Context) : Closeable {
                 ChatPhase.BUDGET_EXHAUSTED,
             )
         ) {
+            val scheduled = activeScheduledRun
             runCatching {
                 worker.execute {
                     if (disposed) return@execute
                     refreshConversationsLocked(selectFirstIfEmpty = false, forceSelectId = status.conversationId)
                     refreshWorkspaceFilesLocked()
+                    val conv = status.conversationId?.let { runCatching { conversationStore.get(it) }.getOrNull() }
+                    val lastAssistant = conv?.messages?.lastOrNull { it.role == "assistant" }
+                    val assistantReply = lastAssistant?.text.orEmpty()
+                    val isBackground = !MainActivity.isInForeground && !QuickPromptActivity.isInForeground
+                    if (scheduled != null && activeScheduledRun === scheduled) {
+                        activeScheduledRun = null
+                        chatEngine.setApprovalMode(scheduled.previousApprovalMode)
+                        val summary = when (status.phase) {
+                            ChatPhase.COMPLETED -> assistantReply.ifBlank { "已完成定时任务" }
+                            ChatPhase.CANCELLED -> "任务已取消"
+                            else -> status.errorMessage.orEmpty().ifBlank { "执行未完成（${status.code ?: status.phase.name}）" }
+                        }
+                        runCatching {
+                            scheduledTaskStore.recordCompletion(
+                                id = scheduled.taskId,
+                                succeeded = status.phase == ChatPhase.COMPLETED,
+                                summary = summary,
+                                conversationId = status.conversationId,
+                            )
+                        }
+                        runCatching {
+                            val webHits = lastAssistant?.tools?.count { it.tool == "web.search" || it.tool == "web.fetch" } ?: 0
+                            val entry = AgentInboxItem(
+                                id = AgentInboxCodec.newItemId(),
+                                kind = if (status.phase == ChatPhase.COMPLETED) InboxItemKind.BRIEFING else InboxItemKind.ALERT,
+                                title = scheduled.title,
+                                summary = AgentInboxCodec.cleanSummaryPreview(summary),
+                                conversationId = status.conversationId,
+                                taskId = scheduled.taskId,
+                                sourceCount = webHits,
+                                createdAtMillis = System.currentTimeMillis(),
+                                status = InboxItemStatus.UNREAD,
+                            )
+                            _inboxItems.value = inboxStore.add(entry)
+                        }
+                        scheduled.completion.complete(status)
+                    } else if (status.phase == ChatPhase.COMPLETED && lastAssistant != null && conv != null) {
+                        // Record meaningful research digests, file artifacts, or background deliveries into Today's Inbox.
+                        val webHits = lastAssistant.tools.count { it.tool == "web.search" || it.tool == "web.fetch" }
+                        val wroteFile = lastAssistant.tools.any { it.tool == "workspace.write_file" }
+                        if (webHits > 0 || wroteFile || isBackground) {
+                            val kind = when {
+                                wroteFile -> InboxItemKind.ARTIFACT
+                                webHits > 0 -> InboxItemKind.RESEARCH
+                                else -> InboxItemKind.BRIEFING
+                            }
+                            val artifactPath = if (wroteFile) {
+                                Regex("([a-zA-Z0-9._/-]+\\.(md|txt|csv|json|py|sh|kt|ts|js))")
+                                    .find(lastAssistant.tools.lastOrNull { it.tool == "workspace.write_file" }?.summary.orEmpty())
+                                    ?.groupValues?.get(1)
+                            } else {
+                                null
+                            }
+                            val entry = AgentInboxItem(
+                                id = AgentInboxCodec.newItemId(),
+                                kind = kind,
+                                title = conv.title.ifBlank { if (wroteFile) "新建文件产出" else "联网调研简报" },
+                                summary = AgentInboxCodec.cleanSummaryPreview(assistantReply.ifBlank { "已完成任务" }),
+                                conversationId = conv.id,
+                                artifactPath = artifactPath,
+                                sourceCount = webHits,
+                                createdAtMillis = System.currentTimeMillis(),
+                                status = if (isBackground || wroteFile) InboxItemStatus.UNREAD else InboxItemStatus.READ,
+                            )
+                            runCatching { _inboxItems.value = inboxStore.add(entry) }
+                        }
+                    }
                 }
             }
         }
@@ -476,19 +728,24 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     private fun onChatLifecycleChange(phase: ChatPhase, detail: String?, stepsCount: Int) {
         val isBackground = !MainActivity.isInForeground && !QuickPromptActivity.isInForeground
+        val scheduled = activeScheduledRun
+        val runningTitle = if (scheduled != null) "定时助手「${scheduled.title}」" else "PocketRun 正在运行"
+        val currentConvId = chatEngine.state().conversationId
         when (phase) {
             ChatPhase.STREAMING -> {
                 val body = if (stepsCount > 0) "已完成 $stepsCount 步，正在整理回复…" else "正在思考并生成回复…"
-                AgentForegroundService.update(context, "PocketRun 正在运行", body, steps = stepsCount)
+                AgentForegroundService.update(context, runningTitle, body, steps = stepsCount)
             }
             ChatPhase.TOOL_EXECUTING -> {
                 val action = when {
+                    detail?.startsWith("web.") == true -> "正在联网检索最新信息…"
+                    detail?.startsWith("schedule.") == true -> "正在配置定时助手任务…"
                     detail?.startsWith("app.") == true -> "正在手机分身中操作应用…"
                     detail?.startsWith("workspace.") == true -> "正在处理你的文件…"
                     detail?.startsWith("linux.") == true -> "正在执行本机任务…"
                     else -> "正在执行第 ${stepsCount + 1} 步操作…"
                 }
-                AgentForegroundService.update(context, "PocketRun 正在运行", action, steps = stepsCount)
+                AgentForegroundService.update(context, runningTitle, action, steps = stepsCount)
             }
             ChatPhase.WAITING_APPROVAL -> {
                 val pending = chatEngine.state().pendingApproval
@@ -507,20 +764,24 @@ internal class PocketRunController(private val context: Context) : Closeable {
                 )
             }
             ChatPhase.COMPLETED -> {
-                val preview = detail?.replace('\n', ' ')?.trim()?.take(80).orEmpty()
+                val preview = detail?.replace('\n', ' ')?.trim()?.take(100).orEmpty()
+                val doneTitle = if (scheduled != null) "定时简报「${scheduled.title}」已送达" else "PocketRun 任务已完成"
                 AgentForegroundService.stop(
                     context,
-                    notifyDone = isBackground,
-                    title = "PocketRun 任务已完成",
+                    notifyDone = isBackground || scheduled?.isBackground == true,
+                    title = doneTitle,
                     body = preview.ifBlank { "点击查看回复详情" },
+                    conversationId = currentConvId,
                 )
             }
             ChatPhase.FAILED, ChatPhase.BUDGET_EXHAUSTED -> {
+                val failTitle = if (scheduled != null) "定时任务「${scheduled.title}」未完成" else "任务已暂停"
                 AgentForegroundService.stop(
                     context,
-                    notifyDone = isBackground,
-                    title = "任务已暂停",
+                    notifyDone = isBackground || scheduled?.isBackground == true,
+                    title = failTitle,
                     body = detail?.take(60).orEmpty().ifBlank { "点击返回查看原因" },
+                    conversationId = currentConvId,
                 )
             }
             ChatPhase.CANCELLED, ChatPhase.CLOSED, ChatPhase.IDLE -> {
@@ -580,6 +841,23 @@ internal class PocketRunController(private val context: Context) : Closeable {
             adapter.listWorkspaceFileSummaries().map { (path, size) -> WorkspaceFileItem(path, size) }
         }.getOrDefault(emptyList())
         _workspaceFiles.value = files
+    }
+
+    private fun refreshScheduledTasksLocked(syncAlarm: Boolean) {
+        val tasks = runCatching { scheduledTaskStore.list() }.getOrDefault(emptyList())
+        _scheduledTasks.value = tasks
+        if (syncAlarm) {
+            ScheduledTaskScheduler.syncNextAlarm(context, tasks)
+        }
+    }
+
+    private fun onScheduledTasksChanged(tasks: List<ScheduledTask>) {
+        _scheduledTasks.value = tasks
+        ScheduledTaskScheduler.syncNextAlarm(context, tasks)
+    }
+
+    private fun refreshInboxLocked() {
+        _inboxItems.value = runCatching { inboxStore.list() }.getOrDefault(emptyList())
     }
 
     private fun requestChatNotificationPermissionOnce(activity: Activity?) {
@@ -686,6 +964,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
         chatEngine.close()
         conversationStore.close()
         memoryStore.close()
+        scheduledTaskStore.close()
+        inboxStore.close()
         displayDeathRegistration.close()
         backendDeathWorker.shutdownNow()
         task.close()

@@ -3,15 +3,22 @@ package io.github.kkkhs.pocketrun.ui
 import android.app.Activity
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +54,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -59,13 +67,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +91,9 @@ import io.github.kkkhs.pocketrun.taskhost.ChatMessage
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
 import io.github.kkkhs.pocketrun.taskhost.ChatToolTrace
+import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -87,6 +103,7 @@ internal fun ChatScreen(
     activity: Activity?,
     prefillPrompt: String?,
     onPrefillConsumed: () -> Unit,
+    onOpenTasks: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenWireless: () -> Unit,
@@ -100,7 +117,14 @@ internal fun ChatScreen(
     val colors = LocalPocketColors.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     val chatRuntime by runtime.agent.chatRuntime.collectAsState()
     val conversations by runtime.agent.conversations.collectAsState()
@@ -110,7 +134,12 @@ internal fun ChatScreen(
     val approvalMode by runtime.agent.approvalMode.collectAsState()
     val memory by runtime.agent.memory.collectAsState()
     val workspaceFiles by runtime.agent.workspaceFiles.collectAsState()
+    val scheduledTasks by runtime.agent.scheduledTasks.collectAsState()
+    val inboxItems by runtime.agent.inboxItems.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
+    val enabledScheduledCount = remember(scheduledTasks) { scheduledTasks.count { it.enabled } }
+    val unreadInboxCount = remember(inboxItems) { inboxItems.count { it.status == InboxItemStatus.UNREAD } }
+    val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.status != InboxItemStatus.DONE } }
 
     var draft by remember { mutableStateOf("") }
     var includeMemory by remember { mutableStateOf(false) }
@@ -120,6 +149,64 @@ internal fun ChatScreen(
     var elapsedSec by remember { mutableIntStateOf(0) }
     val expandedTraces = remember { mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
+    var autoFollowBottom by remember(activeConversation?.id) { mutableStateOf(true) }
+
+    val isAtBottom by remember {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val total = layout.totalItemsCount
+            if (total == 0) return@derivedStateOf true
+            val lastVisible = layout.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            lastVisible.index >= total - 1 &&
+                (lastVisible.offset + lastVisible.size) <= (layout.viewportEndOffset + 72)
+        }
+    }
+
+    val chatScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    // Dragging down (available.y > 0) scrolls chat upward toward earlier content:
+                    // immediately pause auto-follow so streaming never fights the user's thumb!
+                    if (available.y > 4f) {
+                        autoFollowBottom = false
+                    }
+                    if (abs(available.y) > 8f) {
+                        dismissKeyboard()
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    suspend fun scrollToBottom(smooth: Boolean) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total <= 0) return
+        val lastIndex = total - 1
+        val layout = listState.layoutInfo
+        val lastVisible = layout.visibleItemsInfo.lastOrNull()
+        if (lastVisible != null && lastVisible.index == lastIndex) {
+            val overflow = (lastVisible.offset + lastVisible.size) - layout.viewportEndOffset
+            if (overflow > 0) {
+                if (smooth) listState.animateScrollBy(overflow.toFloat())
+                else listState.scrollBy(overflow.toFloat())
+            }
+        } else {
+            if (smooth) listState.animateScrollToItem(lastIndex) else listState.scrollToItem(lastIndex)
+            val after = listState.layoutInfo.visibleItemsInfo.lastOrNull()
+            if (after != null) {
+                val overflow = (after.offset + after.size) - listState.layoutInfo.viewportEndOffset
+                if (overflow > 0) listState.scrollBy(overflow.toFloat())
+            }
+        }
+    }
+
+    LaunchedEffect(isAtBottom, listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress && isAtBottom) {
+            autoFollowBottom = true
+        }
+    }
 
     LaunchedEffect(prefillPrompt) {
         if (!prefillPrompt.isNullOrBlank()) {
@@ -162,18 +249,24 @@ internal fun ChatScreen(
     val messages = activeConversation?.messages.orEmpty()
     val showWelcome = messages.isEmpty() && !isActiveTurn
 
-    LaunchedEffect(messages.size, chatRuntime.streamingText.length, chatRuntime.pendingApproval?.requestNonce) {
-        val total = messages.size + if (isActiveTurn || chatRuntime.phase == ChatPhase.BUDGET_EXHAUSTED) 1 else 0
-        if (total > 0) {
-            runCatching { listState.animateScrollToItem(total) }
-        }
+    LaunchedEffect(
+        activeConversation?.id,
+        messages.size,
+        chatRuntime.streamingText.length,
+        chatRuntime.activeTools.size,
+        chatRuntime.pendingApproval?.requestNonce,
+    ) {
+        if (showWelcome || !autoFollowBottom || listState.isScrollInProgress) return@LaunchedEffect
+        runCatching { scrollToBottom(smooth = false) }
     }
 
     fun sendPrompt(rawText: String) {
         val clean = rawText.trim()
         if (clean.isEmpty() || isActiveTurn) return
+        dismissKeyboard()
         draft = ""
         sendError = null
+        autoFollowBottom = true
         scope.launch {
             runCatching {
                 runtime.agent.sendChatMessage(clean, includeMemory, activity)
@@ -303,6 +396,21 @@ internal fun ChatScreen(
                     HorizontalDivider(color = colors.hairline, thickness = 0.8.dp)
                     Spacer(Modifier.height(8.dp))
                     DrawerMenuItem(
+                        label = when {
+                            unreadInboxCount > 0 -> "今日动态与任务 ($unreadInboxCount 未读)"
+                            pendingInboxCount > 0 -> "今日动态与任务 ($pendingInboxCount 待处理)"
+                            enabledScheduledCount > 0 -> "今日动态与任务 ($enabledScheduledCount 定时)"
+                            else -> "今日动态与任务中心"
+                        },
+                        icon = { InboxIcon(if (unreadInboxCount > 0 || enabledScheduledCount > 0) colors.accent else colors.textSecondary, 16.dp) },
+                        colors = colors,
+                        onClick = {
+                            dismissKeyboard()
+                            scope.launch { drawerState.close() }
+                            onOpenTasks()
+                        },
+                    )
+                    DrawerMenuItem(
                         label = "我的文件 (${workspaceFiles.size})",
                         icon = { FolderIcon(colors.textSecondary, 16.dp) },
                         colors = colors,
@@ -368,12 +476,26 @@ internal fun ChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                TopCircleButton(
-                    colors = colors,
-                    onClick = { scope.launch { drawerState.open() } },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                ) {
-                    MenuIcon(colors.text, 17.dp)
+                Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                    TopCircleButton(
+                        colors = colors,
+                        onClick = {
+                            dismissKeyboard()
+                            scope.launch { drawerState.open() }
+                        },
+                    ) {
+                        MenuIcon(colors.text, 17.dp)
+                    }
+                    if (unreadInboxCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent),
+                        )
+                    }
                 }
 
                 // Centered model pill — exact ChatGPT / Claude / Gemini header standard
@@ -384,7 +506,10 @@ internal fun ChatScreen(
                         .align(Alignment.Center)
                         .widthIn(max = 220.dp)
                         .clip(RoundedCornerShape(99.dp))
-                        .clickable(onClick = onOpenModelSwitcher)
+                        .clickable {
+                            dismissKeyboard()
+                            onOpenModelSwitcher()
+                        }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Text(
@@ -400,7 +525,10 @@ internal fun ChatScreen(
 
                 TopCircleButton(
                     colors = colors,
-                    onClick = { scope.launch { runtime.agent.createNewConversation() } },
+                    onClick = {
+                        dismissKeyboard()
+                        scope.launch { runtime.agent.createNewConversation() }
+                    },
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     NewChatIcon(colors.text, 16.dp)
@@ -420,82 +548,149 @@ internal fun ChatScreen(
                 }
             }
 
-            // Main content area: Welcome empty state OR editorial conversation stream
+            // Main content area: Welcome empty state OR editorial conversation stream with jump-to-bottom FAB
             if (showWelcome) {
                 WelcomeStage(
                     colors = colors,
+                    unreadInboxCount = unreadInboxCount,
+                    pendingInboxCount = pendingInboxCount,
+                    enabledScheduledCount = enabledScheduledCount,
+                    onOpenInbox = {
+                        dismissKeyboard()
+                        onOpenTasks()
+                    },
                     onPickPrompt = ::sendPrompt,
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    items(messages, key = { it.id }) { msg ->
-                        if (msg.role == "user") {
-                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 290.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(colors.userBubble)
-                                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                                ) {
-                                    Text(
-                                        text = msg.text,
-                                        color = colors.text,
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 23.sp,
-                                    )
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = 18.dp,
+                            end = 18.dp,
+                            top = 14.dp,
+                            bottom = 52.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(chatScrollConnection),
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            if (msg.role == "user") {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = 290.dp)
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(colors.userBubble)
+                                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    ) {
+                                        Text(
+                                            text = msg.text,
+                                            color = colors.text,
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 23.sp,
+                                        )
+                                    }
                                 }
+                            } else {
+                                AssistantMessageBlock(
+                                    message = msg,
+                                    expanded = expandedTraces[msg.id] == true,
+                                    onToggleTraces = { expandedTraces[msg.id] = !(expandedTraces[msg.id] == true) },
+                                    onCopy = { content ->
+                                        runtime.agent.copyToClipboard(content)
+                                        toastMessage = "已复制到剪贴板"
+                                    },
+                                    onOpenArtifact = onOpenArtifact,
+                                )
                             }
-                        } else {
-                            AssistantMessageBlock(
-                                message = msg,
-                                expanded = expandedTraces[msg.id] == true,
-                                onToggleTraces = { expandedTraces[msg.id] = !(expandedTraces[msg.id] == true) },
-                                onCopy = { content ->
-                                    runtime.agent.copyToClipboard(content)
-                                    toastMessage = "已复制到剪贴板"
-                                },
-                                onOpenArtifact = onOpenArtifact,
-                            )
+                        }
+
+                        // Active streaming / tool execution / approval block
+                        if (isActiveTurn || chatRuntime.phase == ChatPhase.BUDGET_EXHAUSTED || chatRuntime.phase == ChatPhase.FAILED) {
+                            item(key = "live-runtime") {
+                                LiveRuntimeBlock(
+                                    runtimeState = chatRuntime,
+                                    isActiveTurn = isActiveTurn,
+                                    elapsedSec = elapsedSec,
+                                    displayId = readiness.displayId,
+                                    onApprove = { nonce ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        scope.launch {
+                                            runCatching { runtime.agent.decideApproval(nonce, true) }
+                                                .onFailure { sendError = it.message }
+                                        }
+                                    },
+                                    onReject = { nonce ->
+                                        scope.launch {
+                                            runCatching { runtime.agent.decideApproval(nonce, false) }
+                                                .onFailure { sendError = it.message }
+                                        }
+                                    },
+                                    onContinue = { sendPrompt("请基于当前进度继续完成剩余步骤。") },
+                                    onOpenVirtualDisplay = onOpenVirtualDisplay,
+                                    onCopyCode = { content ->
+                                        runtime.agent.copyToClipboard(content)
+                                        toastMessage = "已复制到剪贴板"
+                                    },
+                                )
+                            }
                         }
                     }
 
-                    // Active streaming / tool execution / approval block
-                    if (isActiveTurn || chatRuntime.phase == ChatPhase.BUDGET_EXHAUSTED || chatRuntime.phase == ChatPhase.FAILED) {
-                        item(key = "live-runtime") {
-                            LiveRuntimeBlock(
-                                runtimeState = chatRuntime,
-                                isActiveTurn = isActiveTurn,
-                                elapsedSec = elapsedSec,
-                                displayId = readiness.displayId,
-                                onApprove = { nonce ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    scope.launch {
-                                        runCatching { runtime.agent.decideApproval(nonce, true) }
-                                            .onFailure { sendError = it.message }
-                                    }
-                                },
-                                onReject = { nonce ->
-                                    scope.launch {
-                                        runCatching { runtime.agent.decideApproval(nonce, false) }
-                                            .onFailure { sendError = it.message }
-                                    }
-                                },
-                                onContinue = { sendPrompt("请基于当前进度继续完成剩余步骤。") },
-                                onOpenVirtualDisplay = onOpenVirtualDisplay,
-                                onCopyCode = { content ->
-                                    runtime.agent.copyToClipboard(content)
-                                    toastMessage = "已复制到剪贴板"
-                                },
-                            )
+                    // 1-Tap Jump-to-Bottom floating button whenever scrolled up away from bottom
+                    val showJumpBottom = !isAtBottom
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showJumpBottom,
+                        enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.85f),
+                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp),
+                    ) {
+                        val streamingPaused = isActiveTurn && !autoFollowBottom
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .shadow(6.dp, RoundedCornerShape(99.dp), ambientColor = Color(0x22000000))
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(colors.cardElevated)
+                                .border(1.dp, colors.border, RoundedCornerShape(99.dp))
+                                .clickable {
+                                    dismissKeyboard()
+                                    autoFollowBottom = true
+                                    scope.launch { runCatching { scrollToBottom(smooth = true) } }
+                                }
+                                .padding(
+                                    horizontal = if (streamingPaused) 13.dp else 10.dp,
+                                    vertical = 8.dp,
+                                ),
+                        ) {
+                            if (streamingPaused) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accent),
+                                )
+                            }
+                            ArrowDownIcon(if (streamingPaused) colors.accent else colors.text, 15.dp)
+                            if (streamingPaused) {
+                                Text(
+                                    text = "回到底部 · 生成中",
+                                    color = colors.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                 }
@@ -570,15 +765,18 @@ internal fun ChatScreen(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(colors.surfaceAlt)
-                            .clickable { showToolsSheet = true },
+                            .clickable {
+                                dismissKeyboard()
+                                showToolsSheet = true
+                            },
                     ) {
                         PlusIcon(colors.textSecondary, 17.dp)
                     }
 
-                    // Capability pills inside composer (Gemini / DeepSeek pattern)
+                    // Compact capability pills inside composer — all 3 fit cleanly on 360dp without clipping
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
@@ -586,11 +784,12 @@ internal fun ChatScreen(
                         // Phone Twin live capability toggle
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(if (displayReady) colors.accentSoft else colors.surfaceAlt)
                                 .clickable {
+                                    dismissKeyboard()
                                     val id = readiness.displayId
                                     if (displayReady && id != null && id > 0) {
                                         onOpenVirtualDisplay(id)
@@ -598,19 +797,58 @@ internal fun ChatScreen(
                                         onOpenWireless()
                                     }
                                 }
-                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(6.5.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(if (displayReady) colors.online else colors.muted),
                             )
-                            PhoneIcon(if (displayReady) colors.accent else colors.textSecondary, 13.dp)
+                            PhoneIcon(if (displayReady) colors.accent else colors.textSecondary, 12.dp)
                             Text(
                                 text = "手机分身",
                                 color = if (displayReady) colors.accent else colors.textSecondary,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+
+                        // Today's Inbox & Scheduled Tasks hub pill
+                        val hasInboxAlert = unreadInboxCount > 0
+                        val hasActiveHub = hasInboxAlert || enabledScheduledCount > 0 || pendingInboxCount > 0
+                        val hubLabel = when {
+                            unreadInboxCount > 0 -> "动态·$unreadInboxCount"
+                            pendingInboxCount > 0 -> "动态·$pendingInboxCount"
+                            enabledScheduledCount > 0 -> "定时·$enabledScheduledCount"
+                            else -> "动态"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (hasActiveHub) colors.accentSoft else colors.surfaceAlt)
+                                .clickable {
+                                    dismissKeyboard()
+                                    onOpenTasks()
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                        ) {
+                            if (hasInboxAlert) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accent),
+                                )
+                            } else {
+                                InboxIcon(if (hasActiveHub) colors.accent else colors.textSecondary, 12.dp)
+                            }
+                            Text(
+                                text = hubLabel,
+                                color = if (hasActiveHub) colors.accent else colors.textSecondary,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -623,25 +861,28 @@ internal fun ChatScreen(
                                     .clip(RoundedCornerShape(99.dp))
                                     .background(colors.accentSoft)
                                     .clickable { includeMemory = false }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                             ) {
-                                MemoryDotIcon(colors.accent, 12.dp)
-                                Text("记忆", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                MemoryDotIcon(colors.accent, 11.dp)
+                                Text("记忆", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
 
                         if (approvalMode != ChatApprovalMode.ASK_SENSITIVE) {
-                            val modeTag = if (approvalMode == ChatApprovalMode.TURBO) "全自动" else "智能免批"
+                            val modeTag = if (approvalMode == ChatApprovalMode.TURBO) "全自动" else "免批"
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(99.dp))
                                     .background(colors.surfaceAlt)
-                                    .clickable { showToolsSheet = true }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    .clickable {
+                                        dismissKeyboard()
+                                        showToolsSheet = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                             ) {
-                                ShieldIcon(colors.textSecondary, 12.dp)
+                                ShieldIcon(colors.textSecondary, 11.dp)
                                 Text(modeTag, color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
@@ -688,15 +929,8 @@ internal fun ChatScreen(
                 toastMessage = if (enabled) "已开启：对话将附带个人偏好记忆" else "已关闭偏好记忆附带"
             },
             onOpenFiles = onOpenFiles,
+            onOpenTasks = onOpenTasks,
             onOpenMemory = onOpenMemory,
-            onOpenPhoneTwin = {
-                val id = readiness.displayId
-                if (readiness.displayReady && id != null && id > 0) {
-                    onOpenVirtualDisplay(id)
-                } else {
-                    onOpenWireless()
-                }
-            },
             onLaunchQuickPopup = onLaunchQuickPopup,
             onDismiss = { showToolsSheet = false },
         )
@@ -706,6 +940,10 @@ internal fun ChatScreen(
 @Composable
 private fun WelcomeStage(
     colors: PocketRunColors,
+    unreadInboxCount: Int,
+    pendingInboxCount: Int,
+    enabledScheduledCount: Int,
+    onOpenInbox: () -> Unit,
     onPickPrompt: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -715,10 +953,10 @@ private fun WelcomeStage(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
     ) {
-        PocketRunBrandMark(size = 76.dp)
-        Spacer(Modifier.height(18.dp))
+        PocketRunBrandMark(size = 74.dp)
+        Spacer(Modifier.height(16.dp))
         Text(
             text = "你好，我是 PocketRun",
             color = colors.text,
@@ -727,16 +965,49 @@ private fun WelcomeStage(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "装进口袋的个人 AI 助手",
+            text = "能联网、会定时、可操控手机的个人 AI 助手",
             color = colors.muted,
-            fontSize = 14.5.sp,
+            fontSize = 14.sp,
         )
-        Spacer(Modifier.height(26.dp))
+
+        if (pendingInboxCount > 0 || enabledScheduledCount > 0) {
+            Spacer(Modifier.height(16.dp))
+            val summaryText = when {
+                unreadInboxCount > 0 -> "今日有 $unreadInboxCount 条新简报 / 动态待阅读"
+                pendingInboxCount > 0 -> "今日动态中心有 $pendingInboxCount 项待处理"
+                else -> "$enabledScheduledCount 个定时助手运行中 · 今日动态中心"
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.accentSoft)
+                    .border(1.dp, colors.accent.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenInbox)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+            ) {
+                InboxIcon(colors.accent, 16.dp)
+                Text(
+                    text = summaryText,
+                    color = colors.accent,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("查看 ›", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
 
         val starters = listOf(
+            StarterPrompt("搜一下今天最热门的 AI 与科技动态，整理 3 条简报") { GlobeIcon(colors.accent, 16.dp) },
+            StarterPrompt("帮我建一个每天早 8:30 的定时任务，自动搜集 AI 早报") { ClockIcon(colors.accent, 16.dp) },
             StarterPrompt("在应用商店帮我搜索并安装软件") { GridAppsIcon(colors.accent, 16.dp) },
-            StarterPrompt("帮我规划今天的待办并保存笔记") { MemoryDotIcon(colors.accent, 16.dp) },
-            StarterPrompt("查看手机系统设置与基本状态") { PhoneIcon(colors.accent, 16.dp) },
         )
         Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             starters.forEach { starter ->
@@ -1150,6 +1421,11 @@ private fun friendlyToolLabel(tool: String): String = when (tool) {
     "app.swipe" -> "滑动分身界面"
     "app.input_text" -> "在分身输入文字"
     "app.press_key" -> "按下分身按键"
+    "web.search" -> "联网搜索最新信息"
+    "web.fetch" -> "读取网页正文"
+    "schedule.list" -> "查看定时任务"
+    "schedule.create" -> "创建定时任务"
+    "schedule.delete" -> "删除定时任务"
     else -> tool
 }
 

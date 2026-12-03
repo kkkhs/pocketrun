@@ -59,6 +59,7 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
             }
             val session = OwnedDisplay(display.display.displayId, display, frames)
             owned = session
+            suppressVirtualDisplayIme(session.displayId)
             launchDemo(session.displayId)
             session.displayId
         } catch (error: Throwable) {
@@ -356,6 +357,29 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
         }
     }
 
+    private fun suppressVirtualDisplayIme(displayId: Int) {
+        runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val wm = wmg.getDeclaredMethod("getWindowManagerService").invoke(null) ?: return
+            val setPolicy = wm.javaClass.methods.firstOrNull {
+                it.name == "setDisplayImePolicy" && it.parameterCount == 2
+            }
+            if (setPolicy != null) {
+                setPolicy.invoke(wm, displayId, DISPLAY_IME_POLICY_HIDE)
+                Log.i(TAG, "Applied DISPLAY_IME_POLICY_HIDE to virtual display $displayId")
+            } else {
+                // Pre-API 31 fallback: keep IME on virtual display rather than popping onto Display 0.
+                val setShow = wm.javaClass.methods.firstOrNull {
+                    it.name == "setShouldShowIme" && it.parameterCount == 2
+                }
+                setShow?.invoke(wm, displayId, true)
+                Log.i(TAG, "Applied setShouldShowIme(true) fallback to virtual display $displayId")
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to suppress virtual display IME on display $displayId: ${error.message}")
+        }
+    }
+
     private fun launchDemo(id: Int) {
         val process = ProcessBuilder(buildDemoLaunchArguments(packageName, id))
             .redirectOutput(File("/dev/null"))
@@ -378,6 +402,7 @@ class VirtualDisplaySession(private val packageName: String) : Closeable {
         const val SHELL_PACKAGE = "com.android.shell"
         private const val TAG = "PocketRunDisplay"
         private const val JPEG_QUALITY = 90
+        private const val DISPLAY_IME_POLICY_HIDE = 2
 
         internal fun selectCreateVirtualDisplayMethod(methods: Array<Method>): Pair<Method, CreateOverload> {
             val config5 = methods.firstOrNull {

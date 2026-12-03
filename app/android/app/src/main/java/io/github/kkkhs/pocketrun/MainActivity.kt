@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val openPhoneTwinTrigger = MutableStateFlow(0)
+    private val openConversationRequest = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -23,6 +24,8 @@ class MainActivity : ComponentActivity() {
                 runtime = runtime,
                 activity = this,
                 openPhoneTwinTrigger = openPhoneTwinTrigger,
+                openConversationRequest = openConversationRequest,
+                onConversationRequestConsumed = { openConversationRequest.value = null },
             )
         }
     }
@@ -38,6 +41,10 @@ class MainActivity : ComponentActivity() {
             intent.action == ACTION_OPEN_PHONE_TWIN
         ) {
             openPhoneTwinTrigger.value = openPhoneTwinTrigger.value + 1
+        }
+        val convId = intent.getStringExtra(EXTRA_OPEN_CONVERSATION_ID)?.trim().orEmpty()
+        if (convId.isNotEmpty()) {
+            openConversationRequest.value = convId
         }
     }
 
@@ -57,6 +64,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_PHONE_TWIN = "open_phone_twin"
+        const val EXTRA_OPEN_CONVERSATION_ID = "open_conversation_id"
         const val ACTION_OPEN_PHONE_TWIN = "io.github.kkkhs.pocketrun.OPEN_PHONE_TWIN"
 
         @Volatile

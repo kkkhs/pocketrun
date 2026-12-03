@@ -45,6 +45,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -136,6 +138,8 @@ private fun QuickPromptOverlay(
     val chatRuntime by runtime.agent.chatRuntime.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var draft by remember { mutableStateOf(initialText) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -295,7 +299,7 @@ private fun QuickPromptOverlay(
                     Text(error!!, color = colors.danger, fontSize = 12.5.sp)
                 }
 
-                // Compact input pill
+                // Compact input pill with sculpted border
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -303,6 +307,7 @@ private fun QuickPromptOverlay(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
                         .background(colors.surfaceAlt)
+                        .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Box(
@@ -348,6 +353,8 @@ private fun QuickPromptOverlay(
                                     draft = ""
                                     error = null
                                     sentInThisPopup = true
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
                                     scope.launch {
                                         runCatching {
                                             runtime.agent.createNewConversation()

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -302,10 +303,12 @@ internal fun WirelessSetupSheet(
     val hasPairing = discovery.pairingPort > 0
     val wirelessDetected = hasConnect || hasPairing
 
+    val inSplitScreen = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInMultiWindowMode == true
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.surface,
+        modifier = if (inSplitScreen) Modifier.statusBarsPadding() else Modifier,
         dragHandle = { SheetDragHandle(colors) },
     ) {
         Column(
@@ -1370,8 +1373,8 @@ internal fun ComposerToolsSheet(
     includeMemory: Boolean,
     onToggleMemory: (Boolean) -> Unit,
     onOpenFiles: () -> Unit,
+    onOpenTasks: () -> Unit,
     onOpenMemory: () -> Unit,
-    onOpenPhoneTwin: () -> Unit,
     onLaunchQuickPopup: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1379,7 +1382,6 @@ internal fun ComposerToolsSheet(
     val files by runtime.agent.workspaceFiles.collectAsState()
     val memory by runtime.agent.memory.collectAsState()
     val approvalMode by runtime.agent.approvalMode.collectAsState()
-    val readiness by runtime.agent.readiness.collectAsState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1404,8 +1406,28 @@ internal fun ComposerToolsSheet(
                 CircleCloseButton(colors = colors, onClick = onDismiss)
             }
 
-            // 2x2 flagship action tiles
+            val scheduledTasks by runtime.agent.scheduledTasks.collectAsState()
+            val inboxItems by runtime.agent.inboxItems.collectAsState()
+            val enabledScheduled = scheduledTasks.count { it.enabled }
+            val unreadInbox = inboxItems.count { it.status == io.github.kkkhs.pocketrun.taskhost.InboxItemStatus.UNREAD }
+
+            // 2x2 flagship action tiles + Mission Control quick entry
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                ToolActionTile(
+                    title = "今日动态与定时",
+                    subtitle = when {
+                        unreadInbox > 0 -> "$unreadInbox 条未读 · $enabledScheduled 个定时"
+                        enabledScheduled > 0 -> "$enabledScheduled 个定时助手运行中"
+                        else -> "简报收件箱与定时任务"
+                    },
+                    icon = { InboxIcon(if (unreadInbox > 0 || enabledScheduled > 0) colors.online else colors.accent, 18.dp) },
+                    colors = colors,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onOpenTasks()
+                    },
+                )
                 ToolActionTile(
                     title = "我的文件",
                     subtitle = "${files.size} 个私有文件",
@@ -1417,6 +1439,8 @@ internal fun ComposerToolsSheet(
                         onOpenFiles()
                     },
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 ToolActionTile(
                     title = "偏好记忆",
                     subtitle = if (memory.notes.isEmpty()) "点击添加偏好" else "已存 ${memory.notes.size} 条",
@@ -1426,19 +1450,6 @@ internal fun ComposerToolsSheet(
                     onClick = {
                         onDismiss()
                         onOpenMemory()
-                    },
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                ToolActionTile(
-                    title = "手机分身",
-                    subtitle = if (readiness.displayReady) "运行中 · 点击查看" else "点击一键开启",
-                    icon = { PhoneIcon(if (readiness.displayReady) colors.online else colors.accent, 18.dp) },
-                    colors = colors,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDismiss()
-                        onOpenPhoneTwin()
                     },
                 )
                 ToolActionTile(

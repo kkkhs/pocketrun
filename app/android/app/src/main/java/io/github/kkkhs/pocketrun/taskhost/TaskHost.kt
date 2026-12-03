@@ -297,6 +297,7 @@ class TaskHost private constructor(
         request.executionEpoch = executionSequence
         val effectiveTimeoutNanos = when (val act = request.action) {
             is ParsedAction.RunLinuxShell -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(act.timeoutSec.toLong() + 3L))
+            is ParsedAction.WebSearch, is ParsedAction.WebFetch -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(15L))
             is ParsedAction.OpenApp -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(12L))
             ParsedAction.ObserveApp, is ParsedAction.AppSwipe -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(8L))
             else -> executionTimeoutNanos
@@ -312,6 +313,25 @@ class TaskHost private constructor(
             when (val binding = launch.request.binding) {
                 is Binding.Device -> capabilities.prepareDeviceInfo(binding.target)
                 is Binding.AppList -> capabilities.prepareListApps(binding.target, binding.query)
+                is Binding.Web -> when (val action = binding.action) {
+                    is ParsedAction.WebSearch -> capabilities.prepareWebSearch(binding.target, action.query, action.limit)
+                    is ParsedAction.WebFetch -> capabilities.prepareWebFetch(binding.target, action.url)
+                    else -> error("Web action was bound")
+                }
+                is Binding.Schedule -> when (val action = binding.action) {
+                    ParsedAction.ScheduleList -> capabilities.prepareScheduleList(binding.target)
+                    is ParsedAction.ScheduleCreate -> capabilities.prepareScheduleCreate(
+                        binding.target,
+                        action.title,
+                        action.prompt,
+                        action.scheduleKind,
+                        action.hour,
+                        action.minute,
+                        action.intervalHours,
+                    )
+                    is ParsedAction.ScheduleDelete -> capabilities.prepareScheduleDelete(binding.target, action.taskId)
+                    else -> error("Schedule action was bound")
+                }
                 is Binding.Linux -> capabilities.prepareCountDemoCsv(binding.target, binding.csv)
                 is Binding.LinuxShell -> capabilities.prepareLinuxShell(binding.target, binding.command, binding.timeoutSec)
                 is Binding.Workspace -> when (val action = binding.action) {
@@ -598,6 +618,18 @@ class TaskHost private constructor(
             if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Installed apps query is unavailable.")
             Binding.AppList(target, action.query)
         }
+        is ParsedAction.WebSearch, is ParsedAction.WebFetch -> {
+            val target = snapshot("Web capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Web capability is unavailable.")
+            Binding.Web(target, action)
+        }
+        ParsedAction.ScheduleList, is ParsedAction.ScheduleCreate, is ParsedAction.ScheduleDelete -> {
+            val target = snapshot("Schedule capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Scheduled tasks store is unavailable.")
+            Binding.Schedule(target, action)
+        }
         is ParsedAction.OpenApp,
         ParsedAction.ObserveApp,
         is ParsedAction.AppTap,
@@ -672,6 +704,22 @@ class TaskHost private constructor(
                     else -> null
                 }
             }
+            is Binding.Web -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
+            is Binding.Schedule -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
             is Binding.Linux -> {
                 val current = capabilities.currentLinuxTarget()
                 when {
@@ -739,6 +787,29 @@ class TaskHost private constructor(
                 "packageUid" to binding.target.packageUid.toString(),
                 "query" to binding.query.orEmpty(),
             )
+            is Binding.Web -> {
+                parts += "packageUid" to binding.target.packageUid.toString()
+                when (val act = binding.action) {
+                    is ParsedAction.WebSearch -> parts += listOf("query" to act.query, "limit" to act.limit.toString())
+                    is ParsedAction.WebFetch -> parts += "url" to act.url
+                    else -> Unit
+                }
+            }
+            is Binding.Schedule -> {
+                parts += "packageUid" to binding.target.packageUid.toString()
+                when (val act = binding.action) {
+                    is ParsedAction.ScheduleCreate -> parts += listOf(
+                        "title" to act.title,
+                        "prompt" to act.prompt,
+                        "scheduleKind" to act.scheduleKind.wireName,
+                        "hour" to act.hour.toString(),
+                        "minute" to act.minute.toString(),
+                        "intervalHours" to act.intervalHours.toString(),
+                    )
+                    is ParsedAction.ScheduleDelete -> parts += "taskId" to act.taskId
+                    else -> Unit
+                }
+            }
             is Binding.Linux -> parts += listOf(
                 "packageUid" to binding.target.packageUid.toString(),
                 "rootfsGeneration" to binding.target.rootfsGeneration,
@@ -845,6 +916,24 @@ class TaskHost private constructor(
     private fun ActiveRequest.targetLabel(): String = when (val value = binding) {
         is Binding.Device -> "PocketRun App UID ${value.target.packageUid}"
         is Binding.AppList -> "已安装可启动应用列表 · UID ${value.target.packageUid}"
+        is Binding.Web -> when (val act = value.action) {
+            is ParsedAction.WebSearch -> "联网搜索「${act.query.take(40)}」"
+            is ParsedAction.WebFetch -> "读取公开网页 ${act.url.take(64)}"
+            else -> "公开网络能力 · UID ${value.target.packageUid}"
+        }
+        is Binding.Schedule -> when (val act = value.action) {
+            ParsedAction.ScheduleList -> "查看定时任务列表"
+            is ParsedAction.ScheduleCreate -> {
+                val whenText = when (act.scheduleKind) {
+                    ScheduleKind.DAILY -> "每天 %02d:%02d".format(act.hour, act.minute)
+                    ScheduleKind.INTERVAL_HOURS -> "每 ${act.intervalHours} 小时"
+                    ScheduleKind.ONCE -> "单次 %02d:%02d".format(act.hour, act.minute)
+                }
+                "创建定时任务「${act.title}」（$whenText）"
+            }
+            is ParsedAction.ScheduleDelete -> "删除定时任务 ${act.taskId}"
+            else -> "定时任务调度 · UID ${value.target.packageUid}"
+        }
         is Binding.Linux -> "${CanonicalChildPath.DEMO_GUEST_PATH} · rootfs ${value.target.rootfsGeneration} · UID ${value.target.packageUid}"
         is Binding.LinuxShell -> "PRoot/Alpine Shell（/workspace · 超时 ${value.timeoutSec}s）· UID ${value.target.packageUid}"
         is Binding.Workspace -> "private ${if (value.action == ParsedAction.ReadDemoCsv) "items.csv disclosure" else "result.txt no-overwrite publication"} · input ${value.target.inputDigest} · UID ${value.target.packageUid}"
@@ -885,6 +974,12 @@ class TaskHost private constructor(
             override val backendEpoch = "app:${target.packageUid}"
         }
         data class AppList(val target: DeviceInfoTarget, val query: String?) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
+        data class Web(val target: DeviceInfoTarget, val action: ParsedAction) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
+        data class Schedule(val target: DeviceInfoTarget, val action: ParsedAction) : Binding {
             override val backendEpoch = "app:${target.packageUid}"
         }
         data class Linux(val target: LinuxTarget, val csv: Path) : Binding {

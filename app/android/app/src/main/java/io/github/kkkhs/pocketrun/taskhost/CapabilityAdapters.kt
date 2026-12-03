@@ -109,6 +109,28 @@ interface TaskCapabilities {
 
     fun prepareListApps(expected: DeviceInfoTarget, query: String?): OwnedExecution =
         throw UnsupportedOperationException("Installed apps query unavailable.")
+
+    fun prepareWebSearch(expected: DeviceInfoTarget, query: String, limit: Int): OwnedExecution =
+        throw UnsupportedOperationException("Web search unavailable.")
+
+    fun prepareWebFetch(expected: DeviceInfoTarget, url: String): OwnedExecution =
+        throw UnsupportedOperationException("Web fetch unavailable.")
+
+    fun prepareScheduleList(expected: DeviceInfoTarget): OwnedExecution =
+        throw UnsupportedOperationException("Scheduled task listing unavailable.")
+
+    fun prepareScheduleCreate(
+        expected: DeviceInfoTarget,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+    ): OwnedExecution = throw UnsupportedOperationException("Scheduled task creation unavailable.")
+
+    fun prepareScheduleDelete(expected: DeviceInfoTarget, taskId: String): OwnedExecution =
+        throw UnsupportedOperationException("Scheduled task deletion unavailable.")
 }
 
 sealed interface DisplayAction {

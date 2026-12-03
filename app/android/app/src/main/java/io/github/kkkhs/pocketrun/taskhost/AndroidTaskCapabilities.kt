@@ -22,6 +22,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Call
 
 internal data class AndroidHostReadiness(
     val packageUid: Int,
@@ -38,6 +40,8 @@ internal class AndroidTaskCapabilities(
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PocketRun-TaskHost")
     },
+    private val scheduledTaskRepository: ScheduledTaskRepository? = null,
+    private val webClient: WebSearchClient = WebSearchClient(),
 ) : TaskCapabilities, Closeable {
     private val lock = Any()
     private val packageUid = Process.myUid()
@@ -187,6 +191,121 @@ internal class AndroidTaskCapabilities(
             }
             result.appStore?.let { fields["appStore"] = it }
             ToolResult(fields)
+        }
+    }
+
+    override fun prepareWebSearch(expected: DeviceInfoTarget, query: String, limit: Int): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Web search binding changed." }
+        }
+        return CancelableHttpExecution(worker, "WEB_SEARCH_FAILED") { registerCall ->
+            val response = webClient.search(query, limit, onCallCreated = registerCall)
+            ToolResult(
+                linkedMapOf(
+                    "query" to WebSearchClient.truncateUtf8(response.query, 240).first,
+                    "provider" to response.provider,
+                    "count" to response.items.size.toString(),
+                    "results" to response.formattedText,
+                ),
+            )
+        }
+    }
+
+    override fun prepareWebFetch(expected: DeviceInfoTarget, url: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Web fetch binding changed." }
+        }
+        return CancelableHttpExecution(worker, "WEB_FETCH_FAILED") { registerCall ->
+            val response = webClient.fetch(url, onCallCreated = registerCall)
+            ToolResult(
+                linkedMapOf(
+                    "url" to WebSearchClient.truncateUtf8(response.url, 480).first,
+                    "finalUrl" to WebSearchClient.truncateUtf8(response.finalUrl, 480).first,
+                    "statusCode" to response.statusCode.toString(),
+                    "title" to WebSearchClient.truncateUtf8(response.title, 240).first,
+                    "content" to response.content,
+                    "truncated" to response.truncated.toString(),
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleList(expected: DeviceInfoTarget): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            val now = System.currentTimeMillis()
+            val tasks = repo.list()
+            val formatted = if (tasks.isEmpty()) {
+                "(当前没有定时任务)"
+            } else {
+                tasks.joinToString("\n") { t ->
+                    val state = if (t.enabled) "已开启" else "已暂停"
+                    val sched = ScheduledTaskClock.formatScheduleLabel(t)
+                    val next = ScheduledTaskClock.formatNextRunLabel(t, now)
+                    "- id=${t.id} | title=${t.title} | schedule=$sched | state=$state | nextRun=$next | lastStatus=${t.lastStatus}"
+                }
+            }
+            ToolResult(
+                linkedMapOf(
+                    "count" to tasks.size.toString(),
+                    "tasks" to WebSearchClient.truncateUtf8(formatted, 7_800).first,
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleCreate(
+        expected: DeviceInfoTarget,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+    ): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            val now = System.currentTimeMillis()
+            val task = repo.create(
+                title = title,
+                prompt = prompt,
+                scheduleKind = scheduleKind,
+                hour = hour,
+                minute = minute,
+                intervalHours = intervalHours,
+                nowMillis = now,
+            )
+            ToolResult(
+                linkedMapOf(
+                    "taskId" to task.id,
+                    "title" to task.title,
+                    "schedule" to ScheduledTaskClock.formatScheduleLabel(task),
+                    "nextRun" to ScheduledTaskClock.formatNextRunLabel(task, now),
+                    "status" to "created",
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleDelete(expected: DeviceInfoTarget, taskId: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            repo.delete(taskId)
+            ToolResult(
+                linkedMapOf(
+                    "taskId" to taskId,
+                    "status" to "deleted",
+                ),
+            )
         }
     }
 
@@ -581,6 +700,53 @@ internal class AndroidTaskCapabilities(
             })
         }
         override fun close() { closed.set(true) }
+    }
+
+    private class CancelableHttpExecution(
+        private val worker: ExecutorService,
+        private val failureCode: String,
+        private val work: ((Call) -> Unit) -> ToolResult,
+    ) : OwnedExecution {
+        private val cancelled = AtomicBoolean(false)
+        private val started = AtomicBoolean(false)
+        private val activeCall = AtomicReference<Call?>(null)
+        private val done = CountDownLatch(1)
+
+        override fun start(completion: (ExecutionOutcome) -> Unit) {
+            check(started.compareAndSet(false, true) && !cancelled.get()) { "HTTP execution is stale." }
+            try {
+                worker.execute {
+                    val outcome = try {
+                        check(!cancelled.get()) { "Request was cancelled." }
+                        val result = work { call ->
+                            activeCall.set(call)
+                            if (cancelled.get()) call.cancel()
+                        }
+                        check(!cancelled.get()) { "Request was cancelled." }
+                        ExecutionOutcome.Success(result)
+                    } catch (error: Exception) {
+                        val code = if (error is ToolValidationException) error.code else failureCode
+                        ExecutionOutcome.Failure(code, error.message.orEmpty().take(256))
+                    } finally {
+                        activeCall.set(null)
+                    }
+                    done.countDown()
+                    completion(outcome)
+                }
+            } catch (error: RejectedExecutionException) {
+                done.countDown()
+                throw error
+            }
+        }
+
+        override fun close() {
+            cancelled.set(true)
+            activeCall.getAndSet(null)?.cancel()
+            if (!started.get()) return
+            if (!done.await(3_000L, TimeUnit.MILLISECONDS)) {
+                throw IOException("HTTP operation cleanup did not settle.")
+            }
+        }
     }
 
     internal class DisplayExecution(

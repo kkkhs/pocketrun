@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 
 private enum class AppRoute {
     CHAT,
+    TASKS,
     SETTINGS,
     FILES,
 }
@@ -34,6 +35,8 @@ internal fun PocketRunApp(
     runtime: PocketRunRuntime,
     activity: Activity?,
     openPhoneTwinTrigger: StateFlow<Int> = MutableStateFlow(0),
+    openConversationRequest: StateFlow<String?> = MutableStateFlow(null),
+    onConversationRequestConsumed: () -> Unit = {},
 ) {
     val themePref by runtime.agent.themePreference.collectAsState()
     val bootstrapped by runtime.agent.bootstrapped.collectAsState()
@@ -41,6 +44,7 @@ internal fun PocketRunApp(
     val chatRuntime by runtime.agent.chatRuntime.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
     val twinTriggerCount by openPhoneTwinTrigger.collectAsState()
+    val requestedConversationId by openConversationRequest.collectAsState()
     val scope = rememberCoroutineScope()
 
     var route by remember { mutableStateOf(AppRoute.CHAT) }
@@ -70,6 +74,15 @@ internal fun PocketRunApp(
         }
     }
 
+    LaunchedEffect(requestedConversationId, bootstrapped) {
+        val convId = requestedConversationId
+        if (bootstrapped && !convId.isNullOrBlank()) {
+            route = AppRoute.CHAT
+            runCatching { runtime.agent.selectConversation(convId) }
+            onConversationRequestConsumed()
+        }
+    }
+
     BackHandler(enabled = route != AppRoute.CHAT) {
         route = AppRoute.CHAT
     }
@@ -90,6 +103,19 @@ internal fun PocketRunApp(
                     runtime = runtime,
                     activity = activity,
                     onFinished = { dismissedOnboarding = true },
+                )
+            }
+            route == AppRoute.TASKS -> {
+                TasksScreen(
+                    runtime = runtime,
+                    activity = activity,
+                    onBack = { route = AppRoute.CHAT },
+                    onOpenConversation = { convId ->
+                        scope.launch {
+                            runCatching { runtime.agent.selectConversation(convId) }
+                            route = AppRoute.CHAT
+                        }
+                    },
                 )
             }
             route == AppRoute.SETTINGS -> {
@@ -117,6 +143,7 @@ internal fun PocketRunApp(
                     activity = activity,
                     prefillPrompt = prefillPrompt,
                     onPrefillConsumed = { prefillPrompt = null },
+                    onOpenTasks = { route = AppRoute.TASKS },
                     onOpenSettings = { route = AppRoute.SETTINGS },
                     onOpenFiles = { route = AppRoute.FILES },
                     onOpenWireless = { showWirelessSheet = true },

@@ -27,7 +27,9 @@ internal object ModelToolSurface {
         "Use friendly consumer-facing wording in replies: refer to the background display as '后台手机分身' and the user's file area as '我的文件'—NEVER mention internal developer terms like '虚拟屏药丸', '无线ADB', 'PRoot', 'displayId', or 'chapter-5-ditto' unless the user explicitly asks technical questions. " +
         "Answer strictly the user's latest message and advance the task—NEVER repeat a previous reply verbatim when the user gives a new instruction or confirms ('可以', '好的', '行', '继续'). " +
         "For greetings, casual chat, or capability questions (such as '你好', '你会干啥', '你能做什么'), reply directly in concise natural Chinese WITHOUT calling any tools. " +
-        "When the user explicitly asks about their device, saved files/notes, shell tasks, or operating Android apps, use only the supplied tools. " +
+        "When the user explicitly asks about their device, saved files/notes, shell tasks, real-time web information, scheduled tasks, or operating Android apps, use only the supplied tools. " +
+        "When the user asks for current news, real-time facts, weather, stock/crypto/tech updates, or web research, ALWAYS call web_search directly first (and optionally web_fetch on top HTTPS links to read full article details)—you do NOT need the background phone twin for web research! Cite sources cleanly with titles/links when helpful. " +
+        "When the user asks to create a recurring or scheduled assistant task (such as '每天早 8 点帮我搜 AI 新闻', '每 4 小时查一下…', '今晚 9 点提醒/总结…'), call schedule_create with a clear title, self-contained execution prompt, and schedule_type (daily / interval_hours / once); use schedule_list or schedule_delete to inspect or remove scheduled tasks. " +
         "When the user asks to read, inspect, or summarize a saved file, ALWAYS call workspace_list_files or workspace_read_file first instead of guessing that a file does not exist. " +
         "When writing notes, plans, or checklists (such as today-todo.md), produce concrete, thoughtful, practical content tailored to the request rather than empty placeholders like '任务1/任务2'. " +
         "The built-in sandboxed shell environment auto-prepares on the first linux_run_shell call (supports plain HTTP with DNS, not HTTPS TLS); do not claim it is unavailable when linuxReady=false. " +
@@ -58,6 +60,11 @@ internal object ModelToolSurface {
         "app_swipe" to PocketRunTool.APP_SWIPE.wireName,
         "app_input_text" to PocketRunTool.APP_INPUT_TEXT.wireName,
         "app_press_key" to PocketRunTool.APP_PRESS_KEY.wireName,
+        "web_search" to PocketRunTool.WEB_SEARCH.wireName,
+        "web_fetch" to PocketRunTool.WEB_FETCH.wireName,
+        "schedule_list" to PocketRunTool.SCHEDULE_LIST.wireName,
+        "schedule_create" to PocketRunTool.SCHEDULE_CREATE.wireName,
+        "schedule_delete" to PocketRunTool.SCHEDULE_DELETE.wireName,
     )
     private val ordinaryNames = setOf("android_device_info", "linux_count_demo_csv", "android_virtual_display")
     private val completeNames = setOf("workspace_read_demo_csv", "workspace_publish_demo_result", "android_virtual_display")
@@ -75,6 +82,11 @@ internal object ModelToolSurface {
         "app_swipe",
         "app_input_text",
         "app_press_key",
+        "web_search",
+        "web_fetch",
+        "schedule_list",
+        "schedule_create",
+        "schedule_delete",
         "android_virtual_display",
     )
 
@@ -141,6 +153,26 @@ internal object ModelToolSurface {
             tool("app_press_key", "Press a navigation or edit key (BACK, HOME, ENTER, DEL, TAB, UP, DOWN, LEFT, RIGHT) on the active virtual display; requires phone approval.",
                 mapOf("key" to mapOf("type" to "string", "enum" to listOf("BACK", "HOME", "ENTER", "DEL", "TAB", "UP", "DOWN", "LEFT", "RIGHT"))),
                 listOf("key")),
+            tool("web_search", "Search the live public web for up-to-date news, facts, weather, documentation, or articles. Returns top titles, URLs, publish dates, and snippets.",
+                mapOf(
+                    "query" to mapOf("type" to "string", "maxLength" to 200),
+                    "limit" to mapOf("type" to "integer", "minimum" to 1, "maximum" to 8),
+                ), listOf("query")),
+            tool("web_fetch", "Fetch and extract clean readable text from a public https:// web page URL (up to ~7.5 KB). Blocks private/local network addresses.",
+                mapOf("url" to mapOf("type" to "string", "maxLength" to 512)), listOf("url")),
+            tool("schedule_list", "List all configured autonomous scheduled tasks (ID, title, schedule, enabled state, next run time, last status).",
+                emptyMap(), emptyList()),
+            tool("schedule_create", "Create and arm a persistent Android scheduled task that wakes PocketRun automatically (daily at hour:minute, every interval_hours, or once at hour:minute); requires phone approval.",
+                mapOf(
+                    "title" to mapOf("type" to "string", "maxLength" to 64),
+                    "prompt" to mapOf("type" to "string", "maxLength" to 800),
+                    "schedule_type" to mapOf("type" to "string", "enum" to listOf("daily", "interval_hours", "once")),
+                    "hour" to mapOf("type" to "integer", "minimum" to 0, "maximum" to 23),
+                    "minute" to mapOf("type" to "integer", "minimum" to 0, "maximum" to 59),
+                    "interval_hours" to mapOf("type" to "integer", "minimum" to 1, "maximum" to 24),
+                ), listOf("title", "prompt", "schedule_type")),
+            tool("schedule_delete", "Delete a scheduled task by its task_id (from schedule_list); requires phone approval.",
+                mapOf("task_id" to mapOf("type" to "string", "maxLength" to 64)), listOf("task_id")),
         )
     }
 
@@ -214,6 +246,11 @@ internal object ModelToolSurface {
             PocketRunTool.APP_SWIPE.wireName,
             PocketRunTool.APP_INPUT_TEXT.wireName,
             PocketRunTool.APP_PRESS_KEY.wireName -> if (mode == ModelMode.CHAT) setOf("displayId", "action", "key", "sourceStatus") else emptySet()
+            PocketRunTool.WEB_SEARCH.wireName -> if (mode == ModelMode.CHAT) setOf("query", "provider", "count", "results") else emptySet()
+            PocketRunTool.WEB_FETCH.wireName -> if (mode == ModelMode.CHAT) setOf("url", "finalUrl", "statusCode", "title", "content", "truncated") else emptySet()
+            PocketRunTool.SCHEDULE_LIST.wireName -> if (mode == ModelMode.CHAT) setOf("count", "tasks") else emptySet()
+            PocketRunTool.SCHEDULE_CREATE.wireName -> if (mode == ModelMode.CHAT) setOf("taskId", "title", "schedule", "nextRun", "status") else emptySet()
+            PocketRunTool.SCHEDULE_DELETE.wireName -> if (mode == ModelMode.CHAT) setOf("taskId", "status") else emptySet()
             else -> if (mode == ModelMode.COMPLETE && step.call.arguments["action"] == "observe_demo") setOf("source", "displayId", "displayEpoch",
                 "demoValue", "demoResult", "left", "top", "right", "bottom", "focused", "x", "y")
                 else setOf("displayId", "displayEpoch", "action", "sourceStatus")
@@ -223,8 +260,9 @@ internal object ModelToolSurface {
             val max = when (key) {
                 "csvText" -> DemoCsvReport.MAX_BYTES
                 "content" -> ToolSchema.MAX_WRITE_CONTENT_BYTES
-                "stdout", "uiElements" -> 8_192
+                "stdout", "uiElements", "results", "tasks" -> 8_192
                 "stderr", "files", "apps" -> 4_096
+                "url", "finalUrl", "title", "query" -> 512
                 else -> 256
             }
             value.toByteArray(Charsets.UTF_8).size <= max
