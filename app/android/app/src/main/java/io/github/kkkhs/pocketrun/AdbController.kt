@@ -236,6 +236,28 @@ class AdbController(private val context: Context) : Closeable {
         info
     }
 
+    /**
+     * Exits Android 12L+/OriginOS split-screen cleanly via our already-connected UID 2000 ADB shell
+     * (exempt from Android 10+ BAL restrictions) by returning to HOME so StageCoordinator collapses,
+     * then relaunching MainActivity with --windowingMode 1 (WINDOWING_MODE_FULLSCREEN).
+     */
+    suspend fun exitSplitScreenToFullscreen(): Boolean {
+        val client = synchronized(lock) { connection } ?: return false
+        val pkg = context.packageName
+        val deferred = CompletableDeferred<Boolean>()
+        worker.execute {
+            val ok = runCatching {
+                val cmd = "am start --display 0 -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1; " +
+                    "sleep 0.35; " +
+                    "am start --display 0 --windowingMode 1 -f 0x10200000 -n $pkg/.MainActivity >/dev/null 2>&1"
+                shellOutput(client, cmd)
+                true
+            }.getOrDefault(false)
+            deferred.complete(ok)
+        }
+        return deferred.await()
+    }
+
     suspend fun captureLiveFrame(expectedDisplayId: Int): PrivilegedBackendController.LiveFrame {
         val epoch = backend.queryGeneration()
         return runBackendAction(bounded = true) {

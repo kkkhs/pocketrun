@@ -190,7 +190,12 @@ internal fun WirelessSetupSheet(
         val display = runtime.adb.createDemoDisplay()
         runtime.agent.refreshReadiness()
         progress = "手机分身已就绪"
-        runtime.agent.exitSplitScreenIfNeeded(activity)
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInMultiWindowMode) {
+            val exitedViaShell = runCatching { runtime.adb.exitSplitScreenToFullscreen() }.getOrDefault(false)
+            if (!exitedViaShell) {
+                runtime.agent.exitSplitScreenIfNeeded(activity)
+            }
+        }
         onReady(display.displayId)
         onDismiss()
         return true

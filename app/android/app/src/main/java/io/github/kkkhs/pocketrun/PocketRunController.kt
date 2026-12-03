@@ -260,7 +260,9 @@ internal class PocketRunController(private val context: Context) : Closeable {
         } else {
             ""
         }
-        val observation = "androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceSummary]; " +
+        val localClock = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", java.util.Locale.CHINA).format(java.util.Date())
+        val timeZone = java.util.TimeZone.getDefault().id
+        val observation = "localDateTime=$localClock [$timeZone]; androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceSummary]; " +
             "linuxReady=${ready.linuxReady} (autoPreparesOnFirstRun=true); " +
             "displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}" +
             "$appStoreHint; approvalMode=${chatEngine.approvalMode().wireName}"

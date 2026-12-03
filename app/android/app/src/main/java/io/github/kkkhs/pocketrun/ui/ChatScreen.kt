@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -509,8 +510,7 @@ internal fun ChatScreen(
                 )
             }
 
-            // Unified Gemini / ChatGPT / DeepSeek 2-row floating composer card
-            // (No orphan chips floating outside above the input box!)
+            // Unified Gemini / ChatGPT / DeepSeek 2-row floating composer card with crisp sculpted border
             val displayReady = readiness.displayReady && (readiness.displayId ?: 0) > 0
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -519,13 +519,14 @@ internal fun ChatScreen(
                     .padding(horizontal = 14.dp)
                     .padding(bottom = 12.dp, top = 4.dp)
                     .shadow(
-                        elevation = if (colors.dark) 4.dp else 10.dp,
+                        elevation = if (colors.dark) 4.dp else 8.dp,
                         shape = RoundedCornerShape(26.dp),
-                        ambientColor = Color(0x16000000),
+                        ambientColor = Color(0x18000000),
                         spotColor = Color(0x14000000),
                     )
                     .clip(RoundedCornerShape(26.dp))
                     .background(colors.cardElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(26.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 // Row 1: Clean full-width input field
@@ -752,6 +753,7 @@ private fun WelcomeStage(
                         )
                         .clip(RoundedCornerShape(22.dp))
                         .background(colors.cardElevated)
+                        .border(0.8.dp, colors.hairline, RoundedCornerShape(22.dp))
                         .clickable { onPickPrompt(starter.prompt) }
                         .padding(horizontal = 16.dp, vertical = 15.dp),
                 ) {
@@ -980,6 +982,7 @@ private fun LiveRuntimeBlock(
                     .shadow(8.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x1A000000))
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.cardElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
                     .padding(16.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
