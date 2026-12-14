@@ -43,6 +43,8 @@ description: 面向大众消费者重构 PocketRun 的每日高频体验：零�
 ## 3. 原生一键语音输入与去极客化界面
 
 - **原生语音识别（`VoiceInputHelper.kt`）**：封装系统 `SpeechRecognizer`（实时 partial 转写 + 录音横幅）与 `RecognizerIntent` Activity 兜底；在 `AndroidManifest.xml` `<queries>` 中显式声明 `android.speech.RecognitionService` 与 `RECOGNIZE_SPEECH`（解决 Android 11+ 包可见性拦截）；设备未启用语音服务时优雅浮层提示，零崩溃。
+- **原生语音朗读（`VoiceReadAloudHelper.kt`）**：复用 Android 系统自带 `TextToSpeech`（`TTS_SERVICE` 包可见性声明 + 懒加载，冷启动零开销），通过 `VoiceSpeechFormatter` 自动剥离代码块、URL 与 Markdown 符号并按句号智能分片朗读；支持在对话消息栏点「朗读 / 停止朗读」以及在「今日动态」早报卡片点「听一听」，实现通勤/做饭时的免手眼语音闭环。
+- **首次引导、一键测速与防误删**：重构 `OnboardingScreen` 为三场景消费级欢迎页，在首次引导与 `SettingsScreen` 同时提供「测试连接」（直接复用双协议传输层实测毫秒延迟与精准错误分类）和多模态预设（`通义 Qwen 3.8 Omni` / `Gemini 2.5 Flash`）；在设置页补齐「开发者模式」开关，非开发态隐藏全部原始模型标识与内核诊断入口；为删除对话、模型配置、定时任务与文件统一补齐二次确认弹窗；在「我的文件」页支持零权限 `OpenDocument` 导入文本文档（`.md/.txt/.csv/.json`）、新建笔记与分享。
 - **输入框多态交互**：输入为空且无附带图片时，右下角显示麦克风按钮；输入文字或附加图片后自然变为蓝色发送箭头；录音中或模型生成中变为红色停止键；输入框左侧提供 `+`（打开含「相册选图 / 拍照识图 / 今日动态 / 我的文件 / 偏好记忆 / 悬浮快捷窗」的 3×2 面板）与一枚一键相册图标。
 - **去极客化与智能默认**：
   - 首次默认策略从「每步弹窗」调整为 **`AUTO_SAFE`（日常免批）**——联网搜索、读网页、读文件、自动记忆均顺滑无打扰执行，而创建定时任务、写文件、跑 Shell、操作外部 App 仍需用户一键确认。

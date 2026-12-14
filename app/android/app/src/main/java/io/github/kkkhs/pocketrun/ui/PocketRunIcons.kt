@@ -644,3 +644,41 @@ fun SparkleIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
         drawPath(star, color)
     }
 }
+
+@Composable
+fun SpeakerIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val cone = Path().apply {
+            moveTo(w * 0.14f, h * 0.38f)
+            lineTo(w * 0.34f, h * 0.38f)
+            lineTo(w * 0.56f, h * 0.2f)
+            lineTo(w * 0.56f, h * 0.8f)
+            lineTo(w * 0.34f, h * 0.62f)
+            lineTo(w * 0.14f, h * 0.62f)
+            close()
+        }
+        drawPath(cone, color, style = stroke)
+        drawArc(
+            color = color,
+            startAngle = -45f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.54f, h * 0.34f),
+            size = Size(w * 0.22f, h * 0.32f),
+            style = stroke,
+        )
+        drawArc(
+            color = color,
+            startAngle = -45f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(w * 0.6f, h * 0.22f),
+            size = Size(w * 0.3f, h * 0.56f),
+            style = stroke,
+        )
+    }
+}

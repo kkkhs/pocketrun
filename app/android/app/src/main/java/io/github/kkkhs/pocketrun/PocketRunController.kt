@@ -9,10 +9,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.anthropic.models.messages.MessageParam
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxCodec
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxItem
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxStore
@@ -34,6 +36,7 @@ import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
 import io.github.kkkhs.pocketrun.taskhost.MemoryCodec
 import io.github.kkkhs.pocketrun.taskhost.MemorySnapshot
 import io.github.kkkhs.pocketrun.taskhost.MemoryStore
+import io.github.kkkhs.pocketrun.taskhost.ModelCredential
 import io.github.kkkhs.pocketrun.taskhost.ModelCredentialStore
 import io.github.kkkhs.pocketrun.taskhost.ModelMode
 import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
@@ -112,6 +115,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val chatPrefs = context.getSharedPreferences("pocketrun_chat_prefs", Context.MODE_PRIVATE)
     private val conversationStore = ConversationStore(context)
     private val inboxStore = AgentInboxStore(context)
+    private val voiceReadAloud = VoiceReadAloudController(context)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-Controller") }
     private val backendDeathWorker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-BackendDeath") }
     @Volatile private var disposed = false
@@ -195,6 +199,16 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     private val _bootstrapped = MutableStateFlow(false)
     val bootstrapped: StateFlow<Boolean> = _bootstrapped.asStateFlow()
+
+    val speakingItemId: StateFlow<String?> = voiceReadAloud.speakingItemId
+
+    fun toggleSpeak(itemId: String, markdownText: String, onUnavailable: (String) -> Unit = {}) {
+        voiceReadAloud.toggleSpeak(itemId, markdownText, onUnavailable)
+    }
+
+    fun stopSpeaking() {
+        voiceReadAloud.stop()
+    }
 
     private val chatEngine = ChatEngine(
         task = task,
@@ -588,6 +602,48 @@ internal class PocketRunController(private val context: Context) : Closeable {
         }
     }
 
+    suspend fun testModelConnection(
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        protocol: String,
+    ): Long {
+        val credential = runSerialized {
+            try {
+                val effectiveKey = apiKey.trim().ifEmpty {
+                    modelStore.load()?.apiKey ?: throw IllegalStateException("MODEL_CREDENTIAL_REQUIRED")
+                }
+                val settings = ModelSettings(endpoint.trim(), model.trim(), ModelProtocol.fromWireName(protocol))
+                ModelCredential(settings, effectiveKey)
+            } catch (error: Exception) {
+                throw IllegalStateException(friendlyModelError(error))
+            }
+        }
+        val started = System.currentTimeMillis()
+        val transport = ModelTransports.create(credential, ModelMode.CHAT)
+        val resultDeferred = CompletableDeferred<Result<com.anthropic.models.messages.Message>>()
+        val pending = transport.requestStreaming(
+            history = listOf(MessageParam.ofUser("Reply OK")),
+            onTextDelta = {},
+        ) { res ->
+            resultDeferred.complete(res)
+        }
+        return try {
+            val outcome = withTimeoutOrNull(18_000L) { resultDeferred.await() }
+            if (outcome == null) {
+                pending.close()
+                throw IllegalStateException("连接超时（18s），请检查网络或接口地址。")
+            }
+            outcome.getOrElse { err ->
+                throw IllegalStateException(ChatEngine.friendlyTransportError(err))
+            }
+            (System.currentTimeMillis() - started).coerceAtLeast(1L)
+        } finally {
+            runCatching { pending.close() }
+            runCatching { transport.close() }
+        }
+    }
+
     suspend fun activateModelProfile(id: String) = runSerialized {
         try {
             chatEngine.cancel("MODEL_CONFIG_CHANGED")
@@ -656,6 +712,52 @@ internal class PocketRunController(private val context: Context) : Closeable {
     suspend fun deleteWorkspaceFile(relativePath: String) = runSerialized {
         adapter.deleteWorkspaceFileDirect(relativePath)
         refreshWorkspaceFilesLocked()
+    }
+
+    suspend fun importTextDocument(uri: android.net.Uri): WorkspaceFileContentUi = runSerialized {
+        val rawName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull().orEmpty()
+        val safeName = sanitizeImportedFileName(rawName)
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("无法读取所选文档。")
+        val rawBytes = stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_IMPORT_TEXT_BYTES) {
+                    throw IllegalStateException("文本文档超过 12 KB 上限，请精简后再导入。")
+                }
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+        if (rawBytes.isEmpty()) throw IllegalStateException("所选文件内容为空。")
+        if (rawBytes.any { it == 0.toByte() }) {
+            throw IllegalStateException("暂仅支持纯文本文件（.md / .txt / .csv / .json）。")
+        }
+        val text = String(rawBytes, Charsets.UTF_8)
+        val written = adapter.writeWorkspaceFileDirect(safeName, text)
+        val read = adapter.readWorkspaceFileDirect(written.relativePath)
+        refreshWorkspaceFilesLocked()
+        WorkspaceFileContentUi(read.relativePath, read.content, read.bytes, read.sha256)
+    }
+
+    private fun sanitizeImportedFileName(rawName: String): String {
+        val cleaned = rawName.trim()
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trimStart('.', '_')
+        if (cleaned.length in 1..60 && cleaned.contains('.')) return cleaned
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+        return if (cleaned.isNotEmpty()) "${cleaned.take(40)}.md" else "import_$stamp.md"
     }
 
     fun copyToClipboard(text: String): Boolean = runCatching {
@@ -1093,6 +1195,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     override fun close() {
         disposed = true
+        voiceReadAloud.close()
         AgentForegroundService.stop(context, notifyDone = false)
         chatEngine.close()
         conversationStore.close()
@@ -1118,5 +1221,6 @@ internal class PocketRunController(private val context: Context) : Closeable {
         private const val EXTRA_FRAGMENT_ARG_KEY = ":settings:fragment_args_key"
         private const val EXTRA_SHOW_FRAGMENT_ARGUMENTS = ":settings:show_fragment_args"
         private const val KEY_WIRELESS_DEBUGGING = "toggle_adb_wireless"
+        private const val MAX_IMPORT_TEXT_BYTES = 12 * 1024
     }
 }

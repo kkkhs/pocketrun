@@ -283,4 +283,59 @@ class OpenAiModelTransportTest {
             }
         }
     }
+
+    @Test
+    fun classifiesQuotaExhausted403DistinctlyFromGenericForbidden() {
+        val quotaBody = """{"error":{"message":"Free quota exhausted.","type":"insufficient_quota","code":"insufficient_quota"}}"""
+            .toByteArray(Charsets.UTF_8)
+        ServerSocket(0).use { server ->
+            val thread = Thread {
+                server.accept().use { s ->
+                    val input = BufferedInputStream(s.getInputStream())
+                    val headerBytes = ByteArrayOutputStream()
+                    var prev3 = 0
+                    var prev2 = 0
+                    var prev1 = 0
+                    while (true) {
+                        val b = input.read()
+                        if (b < 0) break
+                        headerBytes.write(b)
+                        if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) break
+                        prev3 = prev2
+                        prev2 = prev1
+                        prev1 = b
+                    }
+                    val header = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ${quotaBody.size}\r\nConnection: close\r\n\r\n"
+                    s.getOutputStream().write(header.toByteArray(Charsets.UTF_8))
+                    s.getOutputStream().write(quotaBody)
+                    s.getOutputStream().flush()
+                }
+            }.apply { isDaemon = true; start() }
+
+            val credential = ModelCredential(
+                ModelSettings("https://api.openai.com/v1", "qwen3.8-flash", ModelProtocol.OPENAI),
+                "sk-demo-not-a-real-key-123456",
+            )
+            val transport = OpenAiModelTransport(
+                credential = credential,
+                mode = ModelMode.CHAT,
+                endpointOverride = "http://127.0.0.1:${server.localPort}/v1/chat/completions",
+            )
+            try {
+                val done = CountDownLatch(1)
+                val res = AtomicReference<Result<Message>>()
+                transport.requestStreaming(listOf(MessageParam.ofUser("hello")), onTextDelta = {}) {
+                    res.set(it)
+                    done.countDown()
+                }
+                assertTrue(done.await(4, TimeUnit.SECONDS))
+                val err = res.get().exceptionOrNull()!!
+                assertEquals("OPENAI_HTTP_403:QUOTA", err.message)
+                assertTrue(ChatEngine.friendlyTransportError(err).contains("额度已用完"))
+            } finally {
+                transport.close()
+                thread.join(2_000)
+            }
+        }
+    }
 }

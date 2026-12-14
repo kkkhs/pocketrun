@@ -1126,6 +1126,14 @@ internal fun ArtifactSheet(
                         onCopied()
                     },
                 )
+                PillButton(
+                    label = "分享",
+                    bg = colors.surfaceAlt,
+                    fg = colors.text,
+                    onClick = {
+                        runtime.agent.shareText(null, content)
+                    },
+                )
                 if (editMode) {
                     PillButton(
                         label = if (saving) "保存中…" else "保存",

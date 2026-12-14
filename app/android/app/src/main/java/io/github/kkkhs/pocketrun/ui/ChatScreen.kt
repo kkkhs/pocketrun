@@ -53,11 +53,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -104,6 +106,7 @@ import io.github.kkkhs.pocketrun.ClipboardSuggestion
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.VoiceInputSession
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
+import io.github.kkkhs.pocketrun.taskhost.ChatConversation
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatMessage
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
@@ -158,12 +161,14 @@ internal fun ChatScreen(
     val inboxItems by runtime.agent.inboxItems.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
     val developerMode by runtime.agent.developerMode.collectAsState()
+    val speakingItemId by runtime.agent.speakingItemId.collectAsState()
     val enabledScheduledCount = remember(scheduledTasks) { scheduledTasks.count { it.enabled } }
     val unreadInboxCount = remember(inboxItems) { inboxItems.count { it.status == InboxItemStatus.UNREAD } }
     val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.status != InboxItemStatus.DONE } }
 
     var draft by remember { mutableStateOf("") }
     var drawerQuery by remember { mutableStateOf("") }
+    var pendingDeleteConv by remember { mutableStateOf<ChatConversation?>(null) }
     var clipboardSuggestion by remember { mutableStateOf<ClipboardSuggestion?>(null) }
     var includeMemory by remember { mutableStateOf(true) }
     var attachedImage by remember { mutableStateOf<ChatImageAttachment?>(null) }
@@ -614,9 +619,7 @@ internal fun ChatScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .clickable {
-                                                scope.launch { runtime.agent.deleteConversation(conv.id) }
-                                            }
+                                            .clickable { pendingDeleteConv = conv }
                                             .padding(4.dp),
                                     ) {
                                         TrashIcon(colors.muted, 13.dp)
@@ -896,9 +899,15 @@ internal fun ChatScreen(
                                 AssistantMessageBlock(
                                     message = msg,
                                     expanded = expandedTraces[msg.id] == true,
+                                    isSpeaking = speakingItemId == msg.id,
                                     canRegenerate = isLatestAssistant && prevUserMsg != null &&
                                         (prevUserMsg.text.isNotBlank() || !prevUserMsg.imagePath.isNullOrBlank()),
                                     onToggleTraces = { expandedTraces[msg.id] = !(expandedTraces[msg.id] == true) },
+                                    onToggleSpeak = {
+                                        runtime.agent.toggleSpeak(msg.id, msg.text) { err ->
+                                            toastMessage = err
+                                        }
+                                    },
                                     onCopy = { content ->
                                         runtime.agent.copyToClipboard(content)
                                         toastMessage = "已复制到剪贴板"
@@ -1446,6 +1455,35 @@ internal fun ChatScreen(
         }
     }
 
+    pendingDeleteConv?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteConv = null },
+            containerColor = colors.surface,
+            title = { Text("删除这段对话？", color = colors.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "「${target.title.ifBlank { "新对话" }}」删除后将无法恢复。",
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = target.id
+                    pendingDeleteConv = null
+                    scope.launch { runtime.agent.deleteConversation(id) }
+                }) {
+                    Text("确认删除", color = colors.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteConv = null }) {
+                    Text("取消", color = colors.muted)
+                }
+            },
+        )
+    }
+
     if (showToolsSheet) {
         ComposerToolsSheet(
             runtime = runtime,
@@ -1635,8 +1673,10 @@ private fun WelcomeStage(
 private fun AssistantMessageBlock(
     message: ChatMessage,
     expanded: Boolean,
+    isSpeaking: Boolean,
     canRegenerate: Boolean,
     onToggleTraces: () -> Unit,
+    onToggleSpeak: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
     onPinInbox: () -> Unit,
@@ -1757,8 +1797,10 @@ private fun AssistantMessageBlock(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 2.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1777,6 +1819,22 @@ private fun AssistantMessageBlock(
                 } else {
                     CopyIcon(colors.muted, 13.dp)
                     Text("复制", color = colors.muted, fontSize = 12.5.sp)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleSpeak)
+                    .padding(vertical = 3.dp, horizontal = 3.dp),
+            ) {
+                if (isSpeaking) {
+                    StopSquareIcon(colors.accent, 11.dp)
+                    Text("停止朗读", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                } else {
+                    SpeakerIcon(colors.muted, 13.dp)
+                    Text("朗读", color = colors.muted, fontSize = 12.5.sp)
                 }
             }
             Row(

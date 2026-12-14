@@ -22,8 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.ThemePreference
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
+import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
 import kotlinx.coroutines.launch
 
 internal data class ModelPresetItem(
@@ -57,6 +62,13 @@ internal data class ModelPresetItem(
 
 internal val BUILTIN_MODEL_PRESETS = listOf(
     ModelPresetItem(
+        id = "qwen_omni",
+        name = "通义 Qwen 3.8 Omni（识图）",
+        endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model = "qwen3.8-omni-flash",
+        protocol = "openai",
+    ),
+    ModelPresetItem(
         id = "qwen_flash",
         name = "通义 Qwen 3.8",
         endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -68,6 +80,13 @@ internal val BUILTIN_MODEL_PRESETS = listOf(
         name = "通义 Qwen 3.8 Max",
         endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1",
         model = "qwen3.8-max",
+        protocol = "openai",
+    ),
+    ModelPresetItem(
+        id = "gemini_flash",
+        name = "Gemini 2.5 Flash（识图）",
+        endpoint = "https://generativelanguage.googleapis.com/v1beta/openai",
+        model = "gemini-2.5-flash",
         protocol = "openai",
     ),
     ModelPresetItem(
@@ -106,6 +125,7 @@ internal fun SettingsScreen(
     val profiles by runtime.agent.modelProfiles.collectAsState()
     val approvalMode by runtime.agent.approvalMode.collectAsState()
     val themePref by runtime.agent.themePreference.collectAsState()
+    val developerMode by runtime.agent.developerMode.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
 
     var profileId by remember { mutableStateOf("") }
@@ -115,8 +135,10 @@ internal fun SettingsScreen(
     var protocol by remember(modelConfig.protocol) { mutableStateOf(modelConfig.protocol) }
     var apiKey by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteProfile by remember { mutableStateOf<ModelProfileSummary?>(null) }
 
     val pageBg = if (colors.dark) colors.background else Color(0xFFF7F9FC)
 
@@ -193,7 +215,11 @@ internal fun SettingsScreen(
                                     fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 Text(
-                                    text = "${item.settings.model} · ${item.settings.protocol.wireName.uppercase()}",
+                                    text = if (developerMode) {
+                                        "${item.settings.model} · ${item.settings.protocol.wireName.uppercase()}"
+                                    } else {
+                                        settingsProfileHint(item.settings.model)
+                                    },
                                     color = colors.muted,
                                     fontSize = 12.sp,
                                 )
@@ -205,14 +231,7 @@ internal fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .clickable(enabled = !busy) {
-                                        scope.launch {
-                                            busy = true
-                                            runCatching { runtime.agent.deleteModelProfile(item.id) }
-                                                .onFailure { error = it.message }
-                                            busy = false
-                                        }
-                                    }
+                                    .clickable(enabled = !busy) { pendingDeleteProfile = item }
                                     .padding(6.dp),
                             ) {
                                 TrashIcon(colors.muted, 14.dp)
@@ -313,43 +332,75 @@ internal fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                PillButton(
-                    label = if (busy) "正在加密保存…" else "加密保存并启用",
-                    bg = colors.accentSoft,
-                    fg = colors.accent,
-                    enabled = !busy,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            error = null
-                            notice = null
-                            runCatching {
-                                runtime.agent.saveModelProfile(
-                                    id = profileId,
-                                    name = profileName.ifBlank { model.trim() },
-                                    endpoint = endpoint,
-                                    model = model,
-                                    apiKey = apiKey,
-                                    protocol = protocol,
-                                )
-                            }.onSuccess {
-                                apiKey = ""
-                                notice = "已使用 Android Keystore 加密保存并激活。"
-                            }.onFailure {
-                                error = it.message ?: "保存失败。"
+                ) {
+                    PillButton(
+                        label = if (testing) "测试中…" else "测试连接",
+                        bg = colors.surfaceAlt,
+                        fg = colors.text,
+                        enabled = !busy && !testing,
+                        modifier = Modifier.weight(0.9f),
+                        onClick = {
+                            scope.launch {
+                                testing = true
+                                error = null
+                                notice = null
+                                runCatching {
+                                    runtime.agent.testModelConnection(
+                                        endpoint = endpoint,
+                                        model = model,
+                                        apiKey = apiKey,
+                                        protocol = protocol,
+                                    )
+                                }.onSuccess { ms ->
+                                    notice = "✓ 连接成功（${ms}ms），接口与密钥均可正常使用。"
+                                }.onFailure {
+                                    error = it.message ?: "连接测试失败，请检查地址与密钥。"
+                                }
+                                testing = false
                             }
-                            busy = false
-                        }
-                    },
-                )
+                        },
+                    )
+                    PillButton(
+                        label = if (busy) "保存中…" else "加密保存并启用",
+                        bg = colors.accentSoft,
+                        fg = colors.accent,
+                        enabled = !busy && !testing,
+                        modifier = Modifier.weight(1.3f),
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                error = null
+                                notice = null
+                                runCatching {
+                                    runtime.agent.saveModelProfile(
+                                        id = profileId,
+                                        name = profileName.ifBlank { model.trim() },
+                                        endpoint = endpoint,
+                                        model = model,
+                                        apiKey = apiKey,
+                                        protocol = protocol,
+                                    )
+                                }.onSuccess {
+                                    apiKey = ""
+                                    notice = "已使用 Android Keystore 加密保存并激活。"
+                                }.onFailure {
+                                    error = it.message ?: "保存失败。"
+                                }
+                                busy = false
+                            }
+                        },
+                    )
+                }
             }
 
             // Approval mode card
             SettingsGroupCard(title = "工具执行审批策略", colors = colors) {
                 val modes = listOf(
                     Triple(ChatApprovalMode.ASK_SENSITIVE, "默认（每次确认）", "写入文件、跑命令、操作应用前逐次弹出审批"),
-                    Triple(ChatApprovalMode.AUTO_SAFE, "智能（只读免批）", "查看文件/屏幕自动放行，修改与点击仍需审批"),
+                    Triple(ChatApprovalMode.AUTO_SAFE, "智能（日常免批 · 推荐）", "联网检索、读文件与记忆自动放行，修改、定时与操作应用仍需确认"),
                     Triple(ChatApprovalMode.TURBO, "全自动（连续执行）", "适合信任任务，自动放行工具调用并支持随时暂停"),
                 )
                 modes.forEachIndexed { idx, (mode, title, desc) ->
@@ -404,7 +455,7 @@ internal fun SettingsScreen(
             }
 
             // Device & Engine capabilities card
-            SettingsGroupCard(title = "本机能力与诊断", colors = colors) {
+            SettingsGroupCard(title = "本机能力与高级选项", colors = colors) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -413,9 +464,9 @@ internal fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("手机分身（后台虚拟屏）", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Text("手机分身（后台操作 App）", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            if (readiness.displayReady) "已就绪 · 虚拟屏 #${readiness.displayId}" else "点击开启无线调试与手机分身",
+                            if (readiness.displayReady) "已就绪 · 可后台操控第三方应用" else "按需开启：让 AI 替你操作手机上的其他 App",
                             color = if (readiness.displayReady) colors.online else colors.muted,
                             fontSize = 12.sp,
                         )
@@ -426,19 +477,88 @@ internal fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenDiagnostics)
-                        .padding(vertical = 11.dp),
+                        .clickable { runtime.agent.setDeveloperMode(!developerMode) }
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("原生内核状态与 Linux 沙箱", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-                        Text("纯 Kotlin + Jetpack Compose · 查看 UID / ADB / Rootfs", color = colors.muted, fontSize = 12.sp)
+                        Text("开发者模式", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Text("显示模型原始标识、协议细节与原生内核诊断入口", color = colors.muted, fontSize = 12.sp)
                     }
-                    ChevronIcon(colors.muted, "right", 13.dp)
+                    Switch(
+                        checked = developerMode,
+                        onCheckedChange = { runtime.agent.setDeveloperMode(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = colors.accent,
+                        ),
+                    )
+                }
+                if (developerMode) {
+                    HorizontalDivider(color = colors.hairline, thickness = 0.7.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenDiagnostics)
+                            .padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("原生内核状态与 Linux 沙箱", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                            Text("查看 UID / 无线 ADB / PRoot Rootfs 诊断状态", color = colors.muted, fontSize = 12.sp)
+                        }
+                        ChevronIcon(colors.muted, "right", 13.dp)
+                    }
                 }
             }
         }
     }
+
+    pendingDeleteProfile?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteProfile = null },
+            containerColor = colors.surface,
+            title = { Text("删除模型配置？", color = colors.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "将从本机安全移除「${target.name.ifBlank { target.settings.model }}」及其加密密钥。",
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = target.id
+                    pendingDeleteProfile = null
+                    scope.launch {
+                        busy = true
+                        runCatching { runtime.agent.deleteModelProfile(id) }
+                            .onFailure { error = it.message }
+                        busy = false
+                    }
+                }) {
+                    Text("确认删除", color = colors.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteProfile = null }) {
+                    Text("取消", color = colors.muted)
+                }
+            },
+        )
+    }
+}
+
+private fun settingsProfileHint(model: String): String = when {
+    model.contains("omni", ignoreCase = true) || model.contains("vl", ignoreCase = true) ||
+        model.contains("gemini", ignoreCase = true) || model.contains("gpt-4o", ignoreCase = true) ->
+        "多模态 · 支持识图、联网与日常对话"
+    model.contains("max", ignoreCase = true) || model.contains("pro", ignoreCase = true) ||
+        model.contains("sonnet", ignoreCase = true) || model.contains("opus", ignoreCase = true) ->
+        "深度思考 · 适合复杂分析与长任务"
+    model.contains("flash", ignoreCase = true) || model.contains("mini", ignoreCase = true) ->
+        "极速响应 · 适合日常问答与联网调研"
+    else -> "智能通用模式"
 }
 
 @Composable

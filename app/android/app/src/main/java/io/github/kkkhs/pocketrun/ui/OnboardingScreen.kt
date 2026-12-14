@@ -2,6 +2,7 @@ package io.github.kkkhs.pocketrun.ui
 
 import android.app.Activity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +60,8 @@ internal fun OnboardingScreen(
     var protocol by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first().protocol) }
     var apiKey by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var showWirelessSheet by remember { mutableStateOf(false) }
 
@@ -80,25 +85,45 @@ internal fun OnboardingScreen(
                     .fillMaxSize()
                     .padding(horizontal = 28.dp),
             ) {
-                PocketRunBrandMark(size = 86.dp)
-                Spacer(Modifier.height(22.dp))
+                PocketRunBrandMark(size = 82.dp)
+                Spacer(Modifier.height(18.dp))
                 Text(
                     text = "你好，我是 PocketRun",
                     color = colors.text,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "装进口袋的纯原生 Android AI 助手\n端侧加密记忆 · 后台手机分身 · 私有工作区",
+                    text = "你的随身 AI 助手 · 轻量隐私，装进口袋就出发",
                     color = colors.muted,
-                    fontSize = 14.5.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 14.sp,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(24.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OnboardingFeatureRow(
+                        title = "拍照识图与截图总结",
+                        subtitle = "拍小票、菜单、长图或直接从相册分享，秒提重点",
+                        icon = { ImageIcon(colors.accent, 17.dp) },
+                        colors = colors,
+                    )
+                    OnboardingFeatureRow(
+                        title = "实时联网与每日早报",
+                        subtitle = "一句话查最新热点，或定好每天早 8:30 自动推送",
+                        icon = { GlobeIcon(colors.accent, 17.dp) },
+                        colors = colors,
+                    )
+                    OnboardingFeatureRow(
+                        title = "越用越懂你的随身习惯",
+                        subtitle = "自动记住你的偏好与风格，数据全在手机端加密保存",
+                        icon = { SparkleIcon(colors.accent, 16.dp) },
+                        colors = colors,
+                    )
+                }
+                Spacer(Modifier.height(28.dp))
                 PillButton(
-                    label = "开始配置模型",
+                    label = "1 分钟连上 AI 开始使用",
                     bg = colors.accent,
                     fg = Color.White,
                     modifier = Modifier.fillMaxWidth(),
@@ -190,35 +215,69 @@ internal fun OnboardingScreen(
                 }
 
                 if (error != null) Text(error!!, color = colors.danger, fontSize = 13.sp)
+                if (notice != null) Text(notice!!, color = colors.online, fontSize = 13.sp)
 
-                PillButton(
-                    label = if (busy) "正在加密保存…" else "保存并进入对话",
-                    bg = colors.accent,
-                    fg = Color.White,
-                    enabled = !busy,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            error = null
-                            runCatching {
-                                runtime.agent.saveModelProfile(
-                                    id = selectedPreset.id,
-                                    name = selectedPreset.name,
-                                    endpoint = endpoint,
-                                    model = model,
-                                    apiKey = apiKey,
-                                    protocol = protocol,
-                                )
-                            }.onSuccess {
-                                onFinished()
-                            }.onFailure {
-                                error = it.message ?: "请检查 API 地址与有效的 API Key。"
+                ) {
+                    PillButton(
+                        label = if (testing) "测试中…" else "测试连接",
+                        bg = colors.surface,
+                        fg = colors.text,
+                        enabled = !busy && !testing,
+                        modifier = Modifier.weight(0.9f),
+                        onClick = {
+                            scope.launch {
+                                testing = true
+                                error = null
+                                notice = null
+                                runCatching {
+                                    runtime.agent.testModelConnection(
+                                        endpoint = endpoint,
+                                        model = model,
+                                        apiKey = apiKey,
+                                        protocol = protocol,
+                                    )
+                                }.onSuccess { ms ->
+                                    notice = "✓ 连接成功（${ms}ms），可以安心保存！"
+                                }.onFailure {
+                                    error = it.message ?: "连接失败，请核对地址与 API Key。"
+                                }
+                                testing = false
                             }
-                            busy = false
-                        }
-                    },
-                )
+                        },
+                    )
+                    PillButton(
+                        label = if (busy) "保存中…" else "保存并进入对话",
+                        bg = colors.accent,
+                        fg = Color.White,
+                        enabled = !busy && !testing,
+                        modifier = Modifier.weight(1.3f),
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                error = null
+                                notice = null
+                                runCatching {
+                                    runtime.agent.saveModelProfile(
+                                        id = selectedPreset.id,
+                                        name = selectedPreset.name,
+                                        endpoint = endpoint,
+                                        model = model,
+                                        apiKey = apiKey,
+                                        protocol = protocol,
+                                    )
+                                }.onSuccess {
+                                    onFinished()
+                                }.onFailure {
+                                    error = it.message ?: "请检查 API 地址与有效的 API Key。"
+                                }
+                                busy = false
+                            }
+                        },
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -249,5 +308,38 @@ internal fun OnboardingScreen(
             onDismiss = { showWirelessSheet = false },
             onReady = { showWirelessSheet = false },
         )
+    }
+}
+
+@Composable
+private fun OnboardingFeatureRow(
+    title: String,
+    subtitle: String,
+    icon: @Composable () -> Unit,
+    colors: PocketRunColors,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.cardElevated)
+            .border(0.8.dp, colors.hairline, RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(colors.accentSoft),
+        ) {
+            icon()
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = colors.muted, fontSize = 12.sp, lineHeight = 17.sp)
+        }
     }
 }

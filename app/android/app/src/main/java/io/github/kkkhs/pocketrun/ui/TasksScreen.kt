@@ -28,11 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -120,11 +122,13 @@ internal fun TasksScreen(
     val tasks by runtime.agent.scheduledTasks.collectAsState()
     val inboxItems by runtime.agent.inboxItems.collectAsState()
     val chatRuntime by runtime.agent.chatRuntime.collectAsState()
+    val speakingItemId by runtime.agent.speakingItemId.collectAsState()
 
     var activeTab by remember { mutableStateOf(MissionTab.INBOX) }
     var inboxFilter by remember { mutableStateOf(InboxFilter.PENDING) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<ScheduledTask?>(null) }
+    var pendingDeleteTask by remember { mutableStateOf<ScheduledTask?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(toast) {
@@ -501,6 +505,11 @@ internal fun TasksScreen(
                         InboxFeedCard(
                             item = item,
                             colors = colors,
+                            isSpeaking = speakingItemId == item.id,
+                            onToggleSpeak = {
+                                val text = "${item.title}。${item.summary}"
+                                runtime.agent.toggleSpeak(item.id, text) { err -> toast = err }
+                            },
                             onOpen = {
                                 scope.launch {
                                     if (item.status == InboxItemStatus.UNREAD) {
@@ -583,12 +592,7 @@ internal fun TasksScreen(
                             },
                             onOpenResult = { convId -> onOpenConversation(convId) },
                             onEdit = { editingTask = task },
-                            onDelete = {
-                                scope.launch {
-                                    runCatching { runtime.agent.deleteScheduledTask(task.id) }
-                                        .onSuccess { toast = "已删除「${task.title}」" }
-                                }
-                            },
+                            onDelete = { pendingDeleteTask = task },
                         )
                     }
                 }
@@ -680,6 +684,39 @@ internal fun TasksScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteTask?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTask = null },
+            containerColor = colors.surface,
+            title = { Text("删除定时助手？", color = colors.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "删除「${target.title}」后，系统闹钟将停止按时自动唤醒执行。",
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = target.id
+                    val title = target.title
+                    pendingDeleteTask = null
+                    scope.launch {
+                        runCatching { runtime.agent.deleteScheduledTask(id) }
+                            .onSuccess { toast = "已删除「$title」" }
+                    }
+                }) {
+                    Text("确认删除", color = colors.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTask = null }) {
+                    Text("取消", color = colors.muted)
+                }
+            },
+        )
     }
 
     if (showCreateSheet || editingTask != null) {
@@ -808,6 +845,8 @@ private fun MetricMiniCard(
 private fun InboxFeedCard(
     item: AgentInboxItem,
     colors: PocketRunColors,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit,
     onOpen: () -> Unit,
     onToggleDone: () -> Unit,
     onDelete: () -> Unit,
@@ -916,13 +955,30 @@ private fun InboxFeedCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(11.dp))
+                    .background(if (isSpeaking) colors.accentSoft else colors.surfaceAlt)
+                    .clickable(onClick = onToggleSpeak)
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+            ) {
+                if (isSpeaking) {
+                    StopSquareIcon(colors.accent, 11.dp)
+                    Text("停止", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                } else {
+                    SpeakerIcon(colors.textSecondary, 12.dp)
+                    Text("听一听", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(11.dp))
                     .background(colors.surfaceAlt)
                     .clickable(onClick = onToggleDone)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 CheckIcon(if (isDone) colors.online else colors.textSecondary, 12.dp)
                 Text(
-                    text = if (isDone) "已处理" else "标为已处理",
+                    text = if (isDone) "已处理" else "完成",
                     color = if (isDone) colors.online else colors.textSecondary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
