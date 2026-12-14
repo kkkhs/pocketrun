@@ -52,6 +52,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -85,6 +86,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.kkkhs.pocketrun.ClipboardSuggestion
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
 import io.github.kkkhs.pocketrun.taskhost.ChatMessage
@@ -142,6 +147,8 @@ internal fun ChatScreen(
     val pendingInboxCount = remember(inboxItems) { inboxItems.count { it.status != InboxItemStatus.DONE } }
 
     var draft by remember { mutableStateOf("") }
+    var drawerQuery by remember { mutableStateOf("") }
+    var clipboardSuggestion by remember { mutableStateOf<ClipboardSuggestion?>(null) }
     var includeMemory by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
@@ -150,6 +157,24 @@ internal fun ChatScreen(
     val expandedTraces = remember { mutableStateMapOf<String, Boolean>() }
     val listState = rememberLazyListState()
     var autoFollowBottom by remember(activeConversation?.id) { mutableStateOf(true) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    delay(260)
+                    clipboardSuggestion = runtime.agent.peekClipboardSuggestion()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        delay(320)
+        clipboardSuggestion = runtime.agent.peekClipboardSuggestion()
+    }
 
     val isAtBottom by remember {
         derivedStateOf {
@@ -329,9 +354,58 @@ internal fun ChatScreen(
                         Text("新建对话", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
+                    // Live keyword search across encrypted conversations & briefings
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceAlt)
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    ) {
+                        SearchIcon(colors.muted, 14.dp)
+                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
+                            if (drawerQuery.isEmpty()) {
+                                Text("搜索历史对话与简报…", color = colors.muted, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = drawerQuery,
+                                onValueChange = { drawerQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.text, fontSize = 13.5.sp),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (drawerQuery.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { drawerQuery = "" }
+                                    .padding(2.dp),
+                            ) {
+                                CloseIcon(colors.muted, 11.dp)
+                            }
+                        }
+                    }
+
+                    val filteredConvs = remember(conversations, drawerQuery) {
+                        val q = drawerQuery.trim().lowercase()
+                        if (q.isEmpty()) {
+                            conversations
+                        } else {
+                            conversations.filter { c ->
+                                c.title.lowercase().contains(q) ||
+                                    c.messages.any { it.text.lowercase().contains(q) }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "历史加密会话 (${conversations.size})",
+                        text = if (drawerQuery.isBlank()) "历史加密会话 (${conversations.size})" else "匹配结果 (${filteredConvs.size})",
                         color = colors.muted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -345,15 +419,15 @@ internal fun ChatScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (conversations.isEmpty()) {
+                        if (filteredConvs.isEmpty()) {
                             Text(
-                                text = "暂无历史会话",
+                                text = if (drawerQuery.isBlank()) "暂无历史会话" else "未找到包含「${drawerQuery.trim()}」的对话",
                                 color = colors.muted,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                             )
                         } else {
-                            conversations.forEach { conv ->
+                            filteredConvs.forEach { conv ->
                                 val selected = activeConversation?.id == conv.id
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -600,13 +674,37 @@ internal fun ChatScreen(
                                     }
                                 }
                             } else {
+                                val lastAssistantId = messages.lastOrNull { it.role != "user" }?.id
+                                val isLatestAssistant = msg.id == lastAssistantId && !isActiveTurn
+                                val prevUserPrompt = remember(messages, msg.id) {
+                                    val idx = messages.indexOfFirst { it.id == msg.id }
+                                    if (idx > 0) messages.subList(0, idx).lastOrNull { it.role == "user" }?.text else null
+                                }
                                 AssistantMessageBlock(
                                     message = msg,
                                     expanded = expandedTraces[msg.id] == true,
+                                    canRegenerate = isLatestAssistant && !prevUserPrompt.isNullOrBlank(),
                                     onToggleTraces = { expandedTraces[msg.id] = !(expandedTraces[msg.id] == true) },
                                     onCopy = { content ->
                                         runtime.agent.copyToClipboard(content)
                                         toastMessage = "已复制到剪贴板"
+                                    },
+                                    onShare = { content ->
+                                        runtime.agent.shareText(activity, content)
+                                    },
+                                    onPinInbox = {
+                                        scope.launch {
+                                            runCatching {
+                                                runtime.agent.pinMessageToInbox(
+                                                    title = activeConversation?.title.orEmpty(),
+                                                    content = msg.text,
+                                                    conversationId = activeConversation?.id,
+                                                )
+                                            }.onSuccess { toastMessage = "已收藏到「今日动态」" }
+                                        }
+                                    },
+                                    onRegenerate = {
+                                        prevUserPrompt?.let(::sendPrompt)
                                     },
                                     onOpenArtifact = onOpenArtifact,
                                 )
@@ -615,6 +713,7 @@ internal fun ChatScreen(
 
                         // Active streaming / tool execution / approval block
                         if (isActiveTurn || chatRuntime.phase == ChatPhase.BUDGET_EXHAUSTED || chatRuntime.phase == ChatPhase.FAILED) {
+                            val lastUserPrompt = messages.lastOrNull { it.role == "user" }?.text
                             item(key = "live-runtime") {
                                 LiveRuntimeBlock(
                                     runtimeState = chatRuntime,
@@ -635,6 +734,11 @@ internal fun ChatScreen(
                                         }
                                     },
                                     onContinue = { sendPrompt("请基于当前进度继续完成剩余步骤。") },
+                                    onRetry = lastUserPrompt?.let { prompt -> { sendPrompt(prompt) } },
+                                    onSwitchModel = {
+                                        dismissKeyboard()
+                                        onOpenModelSwitcher()
+                                    },
                                     onOpenVirtualDisplay = onOpenVirtualDisplay,
                                     onCopyCode = { content ->
                                         runtime.agent.copyToClipboard(content)
@@ -692,6 +796,54 @@ internal fun ChatScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Smart 1-tap Clipboard Action Chip (only when idle, empty draft, and external clipboard text/URL detected)
+            val clipTip = clipboardSuggestion
+            if (!isActiveTurn && draft.isEmpty() && clipTip != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.accentSoft)
+                        .border(1.dp, colors.accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                        .clickable {
+                            runtime.agent.dismissClipboardSuggestion(clipTip.hash)
+                            clipboardSuggestion = null
+                            sendPrompt(clipTip.prompt)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    if (clipTip.isUrl) {
+                        GlobeIcon(colors.accent, 14.dp)
+                    } else {
+                        CopyIcon(colors.accent, 14.dp)
+                    }
+                    Text(
+                        text = clipTip.label,
+                        color = colors.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                runtime.agent.dismissClipboardSuggestion(clipTip.hash)
+                                clipboardSuggestion = null
+                            }
+                            .padding(3.dp),
+                    ) {
+                        CloseIcon(colors.accent.copy(alpha = 0.7f), 11.dp)
                     }
                 }
             }
@@ -773,7 +925,7 @@ internal fun ChatScreen(
                         PlusIcon(colors.textSecondary, 17.dp)
                     }
 
-                    // Compact capability pills inside composer — all 3 fit cleanly on 360dp without clipping
+                    // Compact capability pills inside composer — all 3 fit cleanly on 360dp with zero edge clipping
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -805,9 +957,8 @@ internal fun ChatScreen(
                                     .clip(CircleShape)
                                     .background(if (displayReady) colors.online else colors.muted),
                             )
-                            PhoneIcon(if (displayReady) colors.accent else colors.textSecondary, 12.dp)
                             Text(
-                                text = "手机分身",
+                                text = "分身",
                                 color = if (displayReady) colors.accent else colors.textSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1055,12 +1206,24 @@ private fun WelcomeStage(
 private fun AssistantMessageBlock(
     message: ChatMessage,
     expanded: Boolean,
+    canRegenerate: Boolean,
     onToggleTraces: () -> Unit,
     onCopy: (String) -> Unit,
+    onShare: (String) -> Unit,
+    onPinInbox: () -> Unit,
+    onRegenerate: () -> Unit,
     onOpenArtifact: (String) -> Unit,
 ) {
     val colors = LocalPocketColors.current
     val artifacts = remember(message.tools) { extractArtifactPaths(message.tools) }
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         if (message.tools.isNotEmpty()) {
@@ -1131,14 +1294,63 @@ private fun AssistantMessageBlock(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onCopy(message.text) }
-                .padding(vertical = 2.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(top = 2.dp),
         ) {
-            CopyIcon(colors.muted, 13.dp)
-            Text("复制", color = colors.muted, fontSize = 12.5.sp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        onCopy(message.text)
+                        copied = true
+                    }
+                    .padding(vertical = 3.dp, horizontal = 3.dp),
+            ) {
+                if (copied) {
+                    CheckIcon(colors.online, 13.dp)
+                    Text("已复制", color = colors.online, fontSize = 12.5.sp)
+                } else {
+                    CopyIcon(colors.muted, 13.dp)
+                    Text("复制", color = colors.muted, fontSize = 12.5.sp)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onShare(message.text) }
+                    .padding(vertical = 3.dp, horizontal = 3.dp),
+            ) {
+                ShareIcon(colors.muted, 13.dp)
+                Text("分享", color = colors.muted, fontSize = 12.5.sp)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onPinInbox)
+                    .padding(vertical = 3.dp, horizontal = 3.dp),
+            ) {
+                InboxIcon(colors.muted, 13.dp)
+                Text("存动态", color = colors.muted, fontSize = 12.5.sp)
+            }
+            if (canRegenerate) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onRegenerate)
+                        .padding(vertical = 3.dp, horizontal = 3.dp),
+                ) {
+                    RefreshIcon(colors.muted, 13.dp)
+                    Text("重说", color = colors.muted, fontSize = 12.5.sp)
+                }
+            }
         }
     }
 }
@@ -1152,6 +1364,8 @@ private fun LiveRuntimeBlock(
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onContinue: () -> Unit,
+    onRetry: (() -> Unit)?,
+    onSwitchModel: () -> Unit,
     onOpenVirtualDisplay: (Int) -> Unit,
     onCopyCode: (String) -> Unit,
 ) {
@@ -1322,7 +1536,49 @@ private fun LiveRuntimeBlock(
         }
 
         if (runtimeState.phase == ChatPhase.FAILED && !runtimeState.errorMessage.isNullOrBlank()) {
-            Text(runtimeState.errorMessage, color = colors.danger, fontSize = 13.sp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.dangerSoft)
+                    .border(1.dp, colors.danger.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = runtimeState.errorMessage,
+                    color = colors.danger,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onRetry != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .clickable(onClick = onRetry)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            RefreshIcon(colors.text, 12.dp)
+                            Text("重试", color = colors.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text(
+                        text = "切换模型",
+                        color = colors.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surface)
+                            .clickable(onClick = onSwitchModel)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
         }
     }
 }

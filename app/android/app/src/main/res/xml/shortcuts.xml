@@ -21,4 +21,15 @@
             android:targetPackage="io.github.kkkhs.pocketrun"
             android:targetClass="io.github.kkkhs.pocketrun.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="open_today_inbox"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_inbox_short"
+        android:shortcutLongLabel="@string/shortcut_inbox_long">
+        <intent
+            android:action="io.github.kkkhs.pocketrun.OPEN_TASKS"
+            android:targetPackage="io.github.kkkhs.pocketrun"
+            android:targetClass="io.github.kkkhs.pocketrun.MainActivity" />
+    </shortcut>
 </shortcuts>

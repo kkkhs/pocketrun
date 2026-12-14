@@ -85,4 +85,13 @@ class ScheduledTaskStoreTest {
         assertEquals(ParsedAction.ScheduleDelete(id), deleteAction)
         assertTrue(deleteAction.approvalRequired)
     }
+
+    @Test
+    fun mapsHttpAndNetworkFailuresToActionableChineseHints() {
+        assertTrue(ChatEngine.friendlyTransportError(IllegalStateException("OPENAI_HTTP_401")).contains("401"))
+        assertTrue(ChatEngine.friendlyTransportError(IllegalStateException("OPENAI_HTTP_404")).contains("404"))
+        assertTrue(ChatEngine.friendlyTransportError(IllegalStateException("OPENAI_HTTP_429")).contains("429"))
+        assertTrue(ChatEngine.friendlyTransportError(IllegalStateException("OPENAI_HTTP_503")).contains("503"))
+        assertTrue(ChatEngine.friendlyTransportError(java.net.UnknownHostException("api.example.com")).contains("域名"))
+    }
 }

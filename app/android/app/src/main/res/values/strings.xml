@@ -4,6 +4,8 @@
     <string name="shortcut_quick_ask_long">弹出 PocketRun 快捷对话窗</string>
     <string name="shortcut_twin_short">手机分身</string>
     <string name="shortcut_twin_long">打开后台手机分身</string>
+    <string name="shortcut_inbox_short">今日动态</string>
+    <string name="shortcut_inbox_long">查看今日简报与定时任务</string>
     <string name="qs_tile_label">PocketRun</string>
     <string name="widget_label">PocketRun 快捷输入条</string>
 </resources>

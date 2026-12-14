@@ -378,7 +378,11 @@ internal class ChatEngine(
                                         )
                                         emitStateLocked()
                                     } else {
-                                        stopLocked(ChatPhase.FAILED, "MODEL_TRANSPORT_ERROR", "连接模型服务失败，请检查网络或配置。")
+                                        stopLocked(
+                                            ChatPhase.FAILED,
+                                            "MODEL_TRANSPORT_ERROR",
+                                            friendlyTransportError(failure),
+                                        )
                                     }
                                 }
                             }
@@ -700,6 +704,24 @@ internal class ChatEngine(
                 "已输入文本"
             PocketRunTool.APP_PRESS_KEY.wireName ->
                 "已按下 ${fields["key"] ?: step.call.arguments["key"] ?: ""}"
+            PocketRunTool.WEB_SEARCH.wireName -> {
+                val query = fields["query"]?.take(28) ?: step.call.arguments["query"]?.toString()?.take(28).orEmpty()
+                val count = fields["count"] ?: "0"
+                "搜索「$query」· 命中 $count 条"
+            }
+            PocketRunTool.WEB_FETCH.wireName -> {
+                val title = fields["title"]?.takeIf { it.isNotBlank() }?.take(36)
+                    ?: fields["finalUrl"]?.removePrefix("https://")?.take(36)
+                    ?: "网页正文"
+                val statusCode = fields["statusCode"] ?: "200"
+                "读取「$title」($statusCode)"
+            }
+            PocketRunTool.SCHEDULE_LIST.wireName ->
+                "共 ${fields["count"] ?: "0"} 个定时任务"
+            PocketRunTool.SCHEDULE_CREATE.wireName ->
+                "已创建「${fields["title"] ?: ""}」（${fields["schedule"] ?: ""}）"
+            PocketRunTool.SCHEDULE_DELETE.wireName ->
+                "已删除定时任务"
             else -> step.status.target.orEmpty().take(120)
         }.take(ConversationCodec.MAX_TOOL_SUMMARY_BYTES)
     }
@@ -749,6 +771,34 @@ internal class ChatEngine(
                 cur = cur.cause
             }
             return false
+        }
+
+        internal fun friendlyTransportError(error: Throwable): String {
+            var cur: Throwable? = error
+            var depth = 0
+            while (cur != null && depth++ < 8) {
+                val msg = cur.message.orEmpty()
+                when {
+                    msg.contains("OPENAI_HTTP_401") || msg.contains("401") ->
+                        return "模型认证失败（401）：API Key 无效或已过期，请在设置中检查。"
+                    msg.contains("OPENAI_HTTP_403") || msg.contains("403") ->
+                        return "无权限访问当前模型（403）：请检查 API Key 权限或点击顶部切换模型。"
+                    msg.contains("OPENAI_HTTP_404") || msg.contains("404") ->
+                        return "模型名或接口地址不可用（404）：可点击顶部模型名称切换其他可用模型。"
+                    msg.contains("OPENAI_HTTP_429") || msg.contains("429") ->
+                        return "模型接口请求过于频繁（429），请稍等片刻后点击重试。"
+                    msg.contains("OPENAI_HTTP_5") ->
+                        return "模型服务端暂时繁忙（${msg.takeLast(3)}），请点击重试。"
+                    msg.contains("OPENAI_HTTP_400") ->
+                        return "请求参数被模型接口拒绝（400），可尝试开启新对话或切换模型。"
+                    cur is java.net.UnknownHostException ->
+                        return "无法解析模型服务域名，请检查手机网络连接后重试。"
+                    cur is java.net.SocketTimeoutException ->
+                        return "连接模型服务超时，请检查网络波动后点击重试。"
+                }
+                cur = cur.cause
+            }
+            return "连接模型服务失败，请检查网络或切换模型后重试。"
         }
 
         private fun clipUtf8(value: String, maxBytes: Int): String {

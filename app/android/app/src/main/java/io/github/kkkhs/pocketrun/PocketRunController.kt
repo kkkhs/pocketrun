@@ -74,6 +74,13 @@ data class WorkspaceFileContentUi(
     val sha256: String,
 )
 
+data class ClipboardSuggestion(
+    val hash: String,
+    val isUrl: Boolean,
+    val label: String,
+    val prompt: String,
+)
+
 enum class ThemePreference(val wireName: String, val label: String) {
     SYSTEM("system", "跟随系统"),
     LIGHT("light", "浅色"),
@@ -104,6 +111,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val backendDeathWorker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-BackendDeath") }
     @Volatile private var disposed = false
     @Volatile private var activeScheduledRun: ActiveScheduledRun? = null
+    @Volatile private var lastHandledClipHash: String = ""
 
     private data class ActiveScheduledRun(
         val taskId: String,
@@ -351,9 +359,43 @@ internal class PocketRunController(private val context: Context) : Closeable {
         scheduledTaskStore.setEnabled(taskId, enabled)
     }
 
+    suspend fun updateScheduledTask(
+        taskId: String,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int = 4,
+    ): ScheduledTask = runSerialized {
+        scheduledTaskStore.update(
+            id = taskId,
+            title = title,
+            prompt = prompt,
+            scheduleKind = scheduleKind,
+            hour = hour,
+            minute = minute,
+            intervalHours = intervalHours,
+        )
+    }
+
     suspend fun deleteScheduledTask(taskId: String): List<ScheduledTask> = runSerialized {
         scheduledTaskStore.delete(taskId)
     }
+
+    suspend fun pinMessageToInbox(title: String, content: String, conversationId: String?): List<AgentInboxItem> =
+        runSerialized {
+            val entry = AgentInboxItem(
+                id = AgentInboxCodec.newItemId(),
+                kind = InboxItemKind.BRIEFING,
+                title = title.ifBlank { "收藏的助手回复" }.take(40),
+                summary = AgentInboxCodec.cleanSummaryPreview(content),
+                conversationId = conversationId,
+                createdAtMillis = System.currentTimeMillis(),
+                status = InboxItemStatus.UNREAD,
+            )
+            inboxStore.add(entry).also { _inboxItems.value = it }
+        }
 
     suspend fun markInboxItemStatus(itemId: String, status: InboxItemStatus): List<AgentInboxItem> = runSerialized {
         inboxStore.markStatus(itemId, status).also { _inboxItems.value = it }
@@ -586,10 +628,69 @@ internal class PocketRunController(private val context: Context) : Closeable {
     }
 
     fun copyToClipboard(text: String): Boolean = runCatching {
+        val clipped = text.take(32_768)
+        lastHandledClipHash = clipDigest(clipped.trim())
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText("PocketRun", text.take(32_768)))
+        clipboard.setPrimaryClip(ClipData.newPlainText("PocketRun", clipped))
         true
     }.getOrDefault(false)
+
+    fun shareText(activity: Activity?, text: String): Boolean = runCatching {
+        val clean = text.trim().take(32_768)
+        if (clean.isEmpty()) return false
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, clean)
+        }
+        val chooser = Intent.createChooser(sendIntent, "分享内容").apply {
+            if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (activity != null) activity.startActivity(chooser) else context.startActivity(chooser)
+        true
+    }.getOrDefault(false)
+
+    fun peekClipboardSuggestion(): ClipboardSuggestion? = runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        if (!clipboard.hasPrimaryClip()) return null
+        val clip = clipboard.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        // Skip our own copied replies so copying an assistant message never suggests summarizing itself.
+        if (clip.description?.label?.toString() == "PocketRun") return null
+        val raw = clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (raw.length < 14 || raw.length > 1_800) return null
+        val digest = clipDigest(raw)
+        if (digest == lastHandledClipHash) return null
+        val isSingleUrl = raw.startsWith("https://") && !raw.any { it.isWhitespace() } && raw.length <= 512
+        if (isSingleUrl) {
+            val host = runCatching { java.net.URI(raw).host?.removePrefix("www.") }.getOrNull().orEmpty()
+            val label = if (host.isNotBlank()) "总结刚复制的链接（$host）" else "总结刚复制的网页链接"
+            ClipboardSuggestion(
+                hash = digest,
+                isUrl = true,
+                label = label,
+                prompt = "请使用 web_fetch 读取并总结这个网页的核心要点：\n$raw",
+            )
+        } else if (raw.length >= 24) {
+            ClipboardSuggestion(
+                hash = digest,
+                isUrl = false,
+                label = "处理刚复制的内容（${raw.length}字）",
+                prompt = "请帮我提炼、整理或总结这段刚复制的内容：\n$raw",
+            )
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    fun dismissClipboardSuggestion(hash: String) {
+        if (hash.isNotBlank()) lastHandledClipHash = hash
+    }
+
+    private fun clipDigest(text: String): String {
+        val bytes = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+        return bytes.take(8).joinToString("") { "%02x".format(it) }
+    }
 
     fun openWirelessDebuggingSettings(): Boolean {
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -690,7 +791,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
                             _inboxItems.value = inboxStore.add(entry)
                         }
                         scheduled.completion.complete(status)
-                    } else if (status.phase == ChatPhase.COMPLETED && lastAssistant != null && conv != null) {
+                    } else if (status.phase == ChatPhase.COMPLETED && lastAssistant != null) {
+                        val activeConv = checkNotNull(conv)
                         // Record meaningful research digests, file artifacts, or background deliveries into Today's Inbox.
                         val webHits = lastAssistant.tools.count { it.tool == "web.search" || it.tool == "web.fetch" }
                         val wroteFile = lastAssistant.tools.any { it.tool == "workspace.write_file" }
@@ -710,9 +812,9 @@ internal class PocketRunController(private val context: Context) : Closeable {
                             val entry = AgentInboxItem(
                                 id = AgentInboxCodec.newItemId(),
                                 kind = kind,
-                                title = conv.title.ifBlank { if (wroteFile) "新建文件产出" else "联网调研简报" },
+                                title = activeConv.title.ifBlank { if (wroteFile) "新建文件产出" else "联网调研简报" },
                                 summary = AgentInboxCodec.cleanSummaryPreview(assistantReply.ifBlank { "已完成任务" }),
-                                conversationId = conv.id,
+                                conversationId = activeConv.id,
                                 artifactPath = artifactPath,
                                 sourceCount = webHits,
                                 createdAtMillis = System.currentTimeMillis(),

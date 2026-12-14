@@ -32,4 +32,16 @@ class MarkdownContentTest {
         assertEquals("kotlin", code.language)
         assertEquals("val x = 1", code.content)
     }
+
+    @Test fun parsesSafeMarkdownAndBareLinksWhileRejectingUnsafeSchemes() {
+        val md = parseMarkdownLinkAt("[IT之家](https://www.ithome.com/0/123.htm) 详情", 0)
+        assertEquals("IT之家", md?.label)
+        assertEquals("https://www.ithome.com/0/123.htm", md?.url)
+
+        val unsafe = parseMarkdownLinkAt("[恶意](javascript:alert(1))", 0)
+        assertEquals(null, unsafe)
+
+        val bare = parseBareUrlAt("详情见 https://developer.android.com/compose。", 4)
+        assertEquals("https://developer.android.com/compose", bare?.url)
+    }
 }

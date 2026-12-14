@@ -486,3 +486,63 @@ fun InboxIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
         drawPath(tray, color, style = stroke)
     }
 }
+
+@Composable
+fun ShareIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(color, Offset(w * 0.5f, h * 0.62f), Offset(w * 0.5f, h * 0.16f), sw, StrokeCap.Round)
+        val arrow = Path().apply {
+            moveTo(w * 0.3f, h * 0.34f)
+            lineTo(w * 0.5f, h * 0.15f)
+            lineTo(w * 0.7f, h * 0.34f)
+        }
+        drawPath(arrow, color, style = stroke)
+        val tray = Path().apply {
+            moveTo(w * 0.18f, h * 0.54f)
+            lineTo(w * 0.18f, h * 0.78f)
+            quadraticTo(w * 0.18f, h * 0.85f, w * 0.26f, h * 0.85f)
+            lineTo(w * 0.74f, h * 0.85f)
+            quadraticTo(w * 0.82f, h * 0.85f, w * 0.82f, h * 0.78f)
+            lineTo(w * 0.82f, h * 0.54f)
+        }
+        drawPath(tray, color, style = stroke)
+    }
+}
+
+@Composable
+fun SearchIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.12f
+        drawCircle(
+            color = color,
+            radius = w * 0.28f,
+            center = Offset(w * 0.44f, h * 0.44f),
+            style = Stroke(sw),
+        )
+        drawLine(color, Offset(w * 0.65f, h * 0.65f), Offset(w * 0.86f, h * 0.86f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun EditIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val pen = Path().apply {
+            moveTo(w * 0.18f, h * 0.82f)
+            lineTo(w * 0.24f, h * 0.58f)
+            lineTo(w * 0.68f, h * 0.14f)
+            lineTo(w * 0.86f, h * 0.32f)
+            lineTo(w * 0.42f, h * 0.76f)
+            close()
+        }
+        drawPath(pen, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}

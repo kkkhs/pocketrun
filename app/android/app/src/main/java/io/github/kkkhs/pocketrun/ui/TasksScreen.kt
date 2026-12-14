@@ -124,6 +124,7 @@ internal fun TasksScreen(
     var activeTab by remember { mutableStateOf(MissionTab.INBOX) }
     var inboxFilter by remember { mutableStateOf(InboxFilter.PENDING) }
     var showCreateSheet by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<ScheduledTask?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(toast) {
@@ -140,6 +141,7 @@ internal fun TasksScreen(
     )
     val unreadCount = remember(inboxItems) { inboxItems.count { it.status == InboxItemStatus.UNREAD } }
     val pendingCount = remember(inboxItems) { inboxItems.count { it.status != InboxItemStatus.DONE } }
+    val doneCount = remember(inboxItems) { inboxItems.count { it.status == InboxItemStatus.DONE } }
     val todayCount = remember(inboxItems) { inboxItems.count { AgentInboxCodec.isSameLocalDay(it.createdAtMillis) } }
     val enabledTaskCount = remember(tasks) { tasks.count { it.enabled } }
     val nextTask = remember(tasks) {
@@ -387,6 +389,22 @@ internal fun TasksScreen(
                                     }
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                             )
+                        } else if (doneCount > 0 && inboxFilter != InboxFilter.PENDING) {
+                            Text(
+                                text = "清理已处理",
+                                color = colors.muted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .clickable {
+                                        scope.launch {
+                                            runCatching { runtime.agent.clearDoneInboxItems() }
+                                            toast = "已清理已处理动态"
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
                         }
                     }
                 }
@@ -564,6 +582,7 @@ internal fun TasksScreen(
                                 }
                             },
                             onOpenResult = { convId -> onOpenConversation(convId) },
+                            onEdit = { editingTask = task },
                             onDelete = {
                                 scope.launch {
                                     runCatching { runtime.agent.deleteScheduledTask(task.id) }
@@ -663,27 +682,51 @@ internal fun TasksScreen(
         }
     }
 
-    if (showCreateSheet) {
+    if (showCreateSheet || editingTask != null) {
+        val currentEdit = editingTask
         CreateScheduledTaskSheet(
             colors = colors,
-            onDismiss = { showCreateSheet = false },
-            onCreate = { title, prompt, kind, hour, minute, intervalHours ->
+            initialTask = currentEdit,
+            onDismiss = {
+                showCreateSheet = false
+                editingTask = null
+            },
+            onSave = { title, prompt, kind, hour, minute, intervalHours ->
                 scope.launch {
-                    runCatching {
-                        runtime.agent.createScheduledTask(
-                            title = title,
-                            prompt = prompt,
-                            scheduleKind = kind,
-                            hour = hour,
-                            minute = minute,
-                            intervalHours = intervalHours,
-                        )
-                    }.onSuccess { created ->
-                        showCreateSheet = false
-                        activeTab = MissionTab.SCHEDULES
-                        toast = "已创建，下次执行：${ScheduledTaskClock.formatNextRunLabel(created)}"
-                    }.onFailure {
-                        toast = it.message ?: "创建失败"
+                    if (currentEdit != null) {
+                        runCatching {
+                            runtime.agent.updateScheduledTask(
+                                taskId = currentEdit.id,
+                                title = title,
+                                prompt = prompt,
+                                scheduleKind = kind,
+                                hour = hour,
+                                minute = minute,
+                                intervalHours = intervalHours,
+                            )
+                        }.onSuccess { updated ->
+                            editingTask = null
+                            toast = "已更新「${updated.title}」· 下次：${ScheduledTaskClock.formatNextRunLabel(updated)}"
+                        }.onFailure {
+                            toast = it.message ?: "更新失败"
+                        }
+                    } else {
+                        runCatching {
+                            runtime.agent.createScheduledTask(
+                                title = title,
+                                prompt = prompt,
+                                scheduleKind = kind,
+                                hour = hour,
+                                minute = minute,
+                                intervalHours = intervalHours,
+                            )
+                        }.onSuccess { created ->
+                            showCreateSheet = false
+                            activeTab = MissionTab.SCHEDULES
+                            toast = "已创建，下次执行：${ScheduledTaskClock.formatNextRunLabel(created)}"
+                        }.onFailure {
+                            toast = it.message ?: "创建失败"
+                        }
                     }
                 }
             },
@@ -908,6 +951,7 @@ private fun ScheduledTaskCard(
     onToggle: (Boolean) -> Unit,
     onRunNow: () -> Unit,
     onOpenResult: (String) -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val scheduleText = remember(task) { ScheduledTaskClock.formatScheduleLabel(task) }
@@ -1066,6 +1110,16 @@ private fun ScheduledTaskCard(
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(colors.surfaceAlt)
+                    .clickable(onClick = onEdit),
+            ) {
+                EditIcon(colors.muted, 14.dp)
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceAlt)
                     .clickable(onClick = onDelete),
             ) {
                 TrashIcon(colors.muted, 14.dp)
@@ -1078,16 +1132,21 @@ private fun ScheduledTaskCard(
 @Composable
 private fun CreateScheduledTaskSheet(
     colors: PocketRunColors,
+    initialTask: ScheduledTask? = null,
     onDismiss: () -> Unit,
-    onCreate: (title: String, prompt: String, kind: ScheduleKind, hour: Int, minute: Int, intervalHours: Int) -> Unit,
+    onSave: (title: String, prompt: String, kind: ScheduleKind, hour: Int, minute: Int, intervalHours: Int) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("") }
-    var prompt by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(ScheduleKind.DAILY) }
-    var hourText by remember { mutableStateOf("08") }
-    var minuteText by remember { mutableStateOf("30") }
-    var intervalHours by remember { mutableIntStateOf(4) }
+    var title by remember(initialTask?.id) { mutableStateOf(initialTask?.title.orEmpty()) }
+    var prompt by remember(initialTask?.id) { mutableStateOf(initialTask?.prompt.orEmpty()) }
+    var kind by remember(initialTask?.id) { mutableStateOf(initialTask?.scheduleKind ?: ScheduleKind.DAILY) }
+    var hourText by remember(initialTask?.id) {
+        mutableStateOf(String.format("%02d", initialTask?.hour ?: 8))
+    }
+    var minuteText by remember(initialTask?.id) {
+        mutableStateOf(String.format("%02d", initialTask?.minute ?: 30))
+    }
+    var intervalHours by remember(initialTask?.id) { mutableIntStateOf(initialTask?.intervalHours ?: 4) }
     var error by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
@@ -1111,7 +1170,12 @@ private fun CreateScheduledTaskSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("新建定时助手任务", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (initialTask != null) "编辑定时助手任务" else "新建定时助手任务",
+                    color = colors.text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
                 CircleCloseButton(colors = colors, onClick = onDismiss)
             }
 
@@ -1254,7 +1318,7 @@ private fun CreateScheduledTaskSheet(
             }
 
             PillButton(
-                label = "创建并启用定时任务",
+                label = if (initialTask != null) "保存修改" else "创建并启用定时任务",
                 bg = colors.accent,
                 fg = Color.White,
                 modifier = Modifier.fillMaxWidth(),
@@ -1271,7 +1335,7 @@ private fun CreateScheduledTaskSheet(
                     }
                     val h = (hourText.toIntOrNull() ?: 8).coerceIn(0, 23)
                     val m = (minuteText.toIntOrNull() ?: 0).coerceIn(0, 59)
-                    onCreate(cleanTitle, cleanPrompt, kind, h, m, intervalHours)
+                    onSave(cleanTitle, cleanPrompt, kind, h, m, intervalHours)
                 },
             )
         }

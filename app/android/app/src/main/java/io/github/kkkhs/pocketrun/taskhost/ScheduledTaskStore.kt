@@ -61,6 +61,16 @@ internal interface ScheduledTaskRepository {
     ): ScheduledTask
 
     fun setEnabled(id: String, enabled: Boolean, nowMillis: Long = System.currentTimeMillis()): List<ScheduledTask>
+    fun update(
+        id: String,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): ScheduledTask
     fun markRunning(id: String, nowMillis: Long = System.currentTimeMillis()): List<ScheduledTask>
     fun recordCompletion(
         id: String,
@@ -358,6 +368,56 @@ internal class ScheduledTaskStore(
         }
         onChanged?.invoke(updated)
         return updated
+    }
+
+    override fun update(
+        id: String,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+        nowMillis: Long,
+    ): ScheduledTask {
+        val result = synchronized(LOCK) {
+            checkOpen()
+            ScheduledTaskCodec.validateTaskId(id)
+            val current = loadLocked().toMutableList()
+            val idx = current.indexOfFirst { it.id == id }
+            require(idx >= 0) { "SCHEDULED_TASK_NOT_FOUND" }
+            val existing = current[idx]
+            val safeTitle = ScheduledTaskCodec.validateTitle(title)
+            val safePrompt = ScheduledTaskCodec.validatePrompt(prompt)
+            val safeHour = hour.coerceIn(0, 23)
+            val safeMinute = minute.coerceIn(0, 59)
+            val safeInterval = intervalHours.coerceIn(1, 24)
+            val nextRun = if (existing.enabled) {
+                ScheduledTaskClock.computeNextRunMillis(
+                    kind = scheduleKind,
+                    hour = safeHour,
+                    minute = safeMinute,
+                    intervalHours = safeInterval,
+                    nowMillis = nowMillis,
+                )
+            } else {
+                0L
+            }
+            val updatedTask = existing.copy(
+                title = safeTitle,
+                prompt = safePrompt,
+                scheduleKind = scheduleKind,
+                hour = safeHour,
+                minute = safeMinute,
+                intervalHours = safeInterval,
+                nextRunAtMillis = nextRun,
+            )
+            current[idx] = updatedTask
+            writeLocked(current)
+            updatedTask to current.toList()
+        }
+        onChanged?.invoke(result.second)
+        return result.first
     }
 
     override fun markRunning(id: String, nowMillis: Long): List<ScheduledTask> {

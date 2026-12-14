@@ -35,6 +35,7 @@ internal fun PocketRunApp(
     runtime: PocketRunRuntime,
     activity: Activity?,
     openPhoneTwinTrigger: StateFlow<Int> = MutableStateFlow(0),
+    openTasksTrigger: StateFlow<Int> = MutableStateFlow(0),
     openConversationRequest: StateFlow<String?> = MutableStateFlow(null),
     onConversationRequestConsumed: () -> Unit = {},
 ) {
@@ -44,6 +45,7 @@ internal fun PocketRunApp(
     val chatRuntime by runtime.agent.chatRuntime.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
     val twinTriggerCount by openPhoneTwinTrigger.collectAsState()
+    val tasksTriggerCount by openTasksTrigger.collectAsState()
     val requestedConversationId by openConversationRequest.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -71,6 +73,12 @@ internal fun PocketRunApp(
             } else {
                 showWirelessSheet = true
             }
+        }
+    }
+
+    LaunchedEffect(tasksTriggerCount, bootstrapped) {
+        if (bootstrapped && tasksTriggerCount > 0) {
+            route = AppRoute.TASKS
         }
     }
 

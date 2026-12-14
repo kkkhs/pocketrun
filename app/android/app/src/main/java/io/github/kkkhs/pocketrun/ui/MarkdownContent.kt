@@ -6,8 +6,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,11 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,13 +152,78 @@ private fun isTableSeparator(line: String): Boolean {
 private fun splitTableRow(line: String): List<String> =
     line.trim().trim('|').split("|").map { it.trim() }
 
+internal data class ParsedInlineLink(
+    val label: String,
+    val url: String,
+    val nextIndex: Int,
+)
+
+internal fun isSafeClickableUrl(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    return (lower.startsWith("https://") || lower.startsWith("http://")) &&
+        lower.length > 10 &&
+        !lower.any { it.isWhitespace() }
+}
+
+internal fun parseMarkdownLinkAt(text: String, start: Int): ParsedInlineLink? {
+    if (start >= text.length || text[start] != '[') return null
+    val closeBracket = text.indexOf(']', start + 1)
+    if (closeBracket <= start + 1 || closeBracket + 1 >= text.length || text[closeBracket + 1] != '(') return null
+    val closeParen = text.indexOf(')', closeBracket + 2)
+    if (closeParen <= closeBracket + 2) return null
+    val label = text.substring(start + 1, closeBracket)
+    val url = text.substring(closeBracket + 2, closeParen).trim()
+    if (!isSafeClickableUrl(url)) return null
+    return ParsedInlineLink(label = label, url = url, nextIndex = closeParen + 1)
+}
+
+internal fun parseBareUrlAt(text: String, start: Int): ParsedInlineLink? {
+    if (!text.startsWith("https://", start) && !text.startsWith("http://", start)) return null
+    var end = start
+    while (end < text.length) {
+        val ch = text[end]
+        if (ch.isWhitespace() || ch in setOf('<', '>', '"', '\'', '（', '）', '，', '。', '；', '、', '！', '？', '」', '』', '】')) {
+            break
+        }
+        end++
+    }
+    var trimmedEnd = end
+    while (trimmedEnd > start && text[trimmedEnd - 1] in setOf('.', ',', ';', ':', '!', '?', ')', ']')) {
+        trimmedEnd--
+    }
+    val url = text.substring(start, trimmedEnd)
+    if (!isSafeClickableUrl(url)) return null
+    return ParsedInlineLink(label = url, url = url, nextIndex = trimmedEnd)
+}
+
 @Composable
 private fun inlineMarkdown(text: String, colors: PocketRunColors): AnnotatedString {
     return remember(text, colors.dark) {
+        val linkStyle = TextLinkStyles(
+            style = SpanStyle(
+                color = colors.accent,
+                textDecoration = TextDecoration.Underline,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
         buildAnnotatedString {
             var i = 0
             while (i < text.length) {
+                val mdLink = if (text[i] == '[') parseMarkdownLinkAt(text, i) else null
+                val bareLink = if (mdLink == null && (text[i] == 'h' || text[i] == 'H')) parseBareUrlAt(text, i) else null
                 when {
+                    mdLink != null -> {
+                        withLink(LinkAnnotation.Url(url = mdLink.url, styles = linkStyle)) {
+                            append(mdLink.label)
+                        }
+                        i = mdLink.nextIndex
+                    }
+                    bareLink != null -> {
+                        withLink(LinkAnnotation.Url(url = bareLink.url, styles = linkStyle)) {
+                            append(bareLink.label)
+                        }
+                        i = bareLink.nextIndex
+                    }
                     text.startsWith("**", i) -> {
                         val end = text.indexOf("**", i + 2)
                         if (end > i + 2) {
@@ -162,6 +233,18 @@ private fun inlineMarkdown(text: String, colors: PocketRunColors): AnnotatedStri
                             i = end + 2
                         } else {
                             append("**")
+                            i += 2
+                        }
+                    }
+                    text.startsWith("~~", i) -> {
+                        val end = text.indexOf("~~", i + 2)
+                        if (end > i + 2) {
+                            withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = colors.muted)) {
+                                append(text.substring(i + 2, end))
+                            }
+                            i = end + 2
+                        } else {
+                            append("~~")
                             i += 2
                         }
                     }
@@ -331,6 +414,7 @@ fun MarkdownView(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(colors.surfaceAlt)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -338,7 +422,7 @@ fun MarkdownView(
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(20.dp)
+                                    .fillMaxHeight()
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(colors.accent),
                             )
@@ -348,6 +432,7 @@ fun MarkdownView(
                                 color = colors.textSecondary,
                                 fontSize = 14.5.sp,
                                 lineHeight = 23.sp,
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
