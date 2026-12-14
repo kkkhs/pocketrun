@@ -22,6 +22,7 @@ internal data class ChatMessage(
     val timestampMillis: Long,
     val tools: List<ChatToolTrace> = emptyList(),
     val outputTokens: Long = 0L,
+    val imagePath: String? = null,
 )
 
 internal data class ChatConversation(
@@ -114,6 +115,9 @@ internal object ConversationCodec {
                 msgNode.put("text", msg.text)
                 msgNode.put("timestampMillis", msg.timestampMillis)
                 msgNode.put("outputTokens", msg.outputTokens)
+                if (!msg.imagePath.isNullOrBlank()) {
+                    msgNode.put("imagePath", msg.imagePath.take(512))
+                }
                 val toolsNode = msgNode.putArray("tools")
                 msg.tools.forEach { trace ->
                     require(utf8(trace.tool).size in 1..96 && utf8(trace.status).size in 1..32 &&
@@ -159,6 +163,7 @@ internal object ConversationCodec {
                     require(t is ObjectNode) { "INVALID_TOOL_TRACE" }
                     tools += ChatToolTrace(reqString(t, "tool"), reqString(t, "status"), reqString(t, "summary"))
                 }
+                val imagePath = m.get("imagePath")?.takeIf { it.isTextual }?.textValue()?.ifBlank { null }
                 messages += ChatMessage(
                     id = reqString(m, "id"),
                     role = reqString(m, "role"),
@@ -166,6 +171,7 @@ internal object ConversationCodec {
                     timestampMillis = reqLong(m, "timestampMillis"),
                     tools = tools,
                     outputTokens = reqLong(m, "outputTokens"),
+                    imagePath = imagePath,
                 )
             }
             conversations += ChatConversation(id, title, createdAt, updatedAt, messages)

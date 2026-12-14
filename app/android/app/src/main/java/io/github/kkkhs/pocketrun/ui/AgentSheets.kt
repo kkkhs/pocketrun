@@ -1188,7 +1188,7 @@ internal fun MemorySheet(
             ) {
                 Column {
                     Text("我的偏好记忆", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("已存 ${memory.notes.size}/8 条 · 仅作为对话偏好参考，绝不越权授权工具", color = colors.muted, fontSize = 12.sp)
+                    Text("已存 ${memory.notes.size}/8 条 · 对话时自动参考，随时可删改", color = colors.muted, fontSize = 12.sp)
                 }
                 CircleCloseButton(colors = colors, onClick = onDismiss)
             }
@@ -1215,7 +1215,7 @@ internal fun MemorySheet(
                         scope.launch {
                             busy = true
                             error = null
-                            val nextId = "note_${System.currentTimeMillis().toString().takeLast(6)}"
+                            val nextId = ""
                             runCatching { runtime.agent.saveMemoryNote(nextId, trimmed) }
                                 .onSuccess { newNote = "" }
                                 .onFailure { error = it.message ?: "保存记忆失败（请检查条数或长度上限）。" }
@@ -1227,7 +1227,7 @@ internal fun MemorySheet(
 
             if (memory.notes.isEmpty()) {
                 Text(
-                    text = "暂无记忆笔记。添加常用偏好后，对话开启「记忆」时会自动附带。",
+                    text = "暂无记忆笔记。对话中提到你的称呼、兴趣或回复风格时，PocketRun 会自动记住，也可以在这里手动添加。",
                     color = colors.muted,
                     fontSize = 13.5.sp,
                     modifier = Modifier.padding(vertical = 12.dp),
@@ -1283,6 +1283,7 @@ internal fun ModelQuickSwitcherSheet(
     val colors = LocalPocketColors.current
     val scope = rememberCoroutineScope()
     val profiles by runtime.agent.modelProfiles.collectAsState()
+    val developerMode by runtime.agent.developerMode.collectAsState()
     var switching by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -1336,7 +1337,11 @@ internal fun ModelQuickSwitcherSheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "${profile.settings.model} · ${profile.settings.protocol.wireName.uppercase()}",
+                                text = if (developerMode) {
+                                    "${profile.settings.model} · ${profile.settings.protocol.wireName.uppercase()}"
+                                } else {
+                                    consumerProfileSubtitle(profile.settings.model)
+                                },
                                 color = colors.muted,
                                 fontSize = 12.sp,
                             )
@@ -1372,6 +1377,8 @@ internal fun ComposerToolsSheet(
     runtime: PocketRunRuntime,
     includeMemory: Boolean,
     onToggleMemory: (Boolean) -> Unit,
+    onPickGallery: () -> Unit,
+    onTakePhoto: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenMemory: () -> Unit,
@@ -1393,9 +1400,10 @@ internal fun ComposerToolsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1410,6 +1418,33 @@ internal fun ComposerToolsSheet(
             val inboxItems by runtime.agent.inboxItems.collectAsState()
             val enabledScheduled = scheduledTasks.count { it.enabled }
             val unreadInbox = inboxItems.count { it.status == io.github.kkkhs.pocketrun.taskhost.InboxItemStatus.UNREAD }
+            val pendingInbox = inboxItems.count { it.status != io.github.kkkhs.pocketrun.taskhost.InboxItemStatus.DONE }
+
+            // Visual multimodal quick actions (Gallery & Camera)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                ToolActionTile(
+                    title = "相册选图",
+                    subtitle = "识图、翻译、提取文字",
+                    icon = { ImageIcon(colors.accent, 18.dp) },
+                    colors = colors,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onPickGallery()
+                    },
+                )
+                ToolActionTile(
+                    title = "拍照识图",
+                    subtitle = "拍票据、菜单、题目",
+                    icon = { CameraIcon(colors.accent, 18.dp) },
+                    colors = colors,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onTakePhoto()
+                    },
+                )
+            }
 
             // 2x2 flagship action tiles + Mission Control quick entry
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1417,10 +1452,11 @@ internal fun ComposerToolsSheet(
                     title = "今日动态与定时",
                     subtitle = when {
                         unreadInbox > 0 -> "$unreadInbox 条未读 · $enabledScheduled 个定时"
+                        pendingInbox > 0 -> "$pendingInbox 项待处理 · $enabledScheduled 个定时"
                         enabledScheduled > 0 -> "$enabledScheduled 个定时助手运行中"
                         else -> "简报收件箱与定时任务"
                     },
-                    icon = { InboxIcon(if (unreadInbox > 0 || enabledScheduled > 0) colors.online else colors.accent, 18.dp) },
+                    icon = { InboxIcon(if (pendingInbox > 0 || enabledScheduled > 0) colors.online else colors.accent, 18.dp) },
                     colors = colors,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -1506,7 +1542,7 @@ internal fun ComposerToolsSheet(
                 ) {
                     listOf(
                         "默认确认" to io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode.ASK_SENSITIVE,
-                        "只读免批" to io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode.AUTO_SAFE,
+                        "日常免批" to io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode.AUTO_SAFE,
                         "全自动" to io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode.TURBO,
                     ).forEach { (label, mode) ->
                         val selected = approvalMode == mode
@@ -1531,7 +1567,7 @@ internal fun ComposerToolsSheet(
             }
 
             Text(
-                text = "小技巧：可在系统控制中心添加「PocketRun」快捷磁贴、桌面添加快捷输入条，或在任意 App 选中文字「分享 → PocketRun」弹窗直达；后台运行期间下拉通知栏即可看进度并直接审批。",
+                text = "小技巧：可在系统控制中心添加「PocketRun」快捷磁贴、桌面添加快捷输入条，或在任意 App 将文字或图片「分享 → PocketRun」弹窗直达；后台运行期间下拉通知栏即可看进度并直接审批。",
                 color = colors.muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -1819,4 +1855,15 @@ internal fun formatByteSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> String.format("%.1f KB", bytes / 1024.0)
     else -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+}
+
+private fun consumerProfileSubtitle(model: String): String = when {
+    model.contains("flash", ignoreCase = true) || model.contains("mini", ignoreCase = true) ->
+        "极速响应 · 日常对话、识图与联网"
+    model.contains("max", ignoreCase = true) || model.contains("pro", ignoreCase = true) ||
+        model.contains("reasoner", ignoreCase = true) || model.contains("opus", ignoreCase = true) ->
+        "深度思考 · 适合复杂分析与长任务"
+    model.contains("vl", ignoreCase = true) ->
+        "视觉增强 · 擅长拍照与截图理解"
+    else -> "智能通用模式"
 }

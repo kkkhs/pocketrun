@@ -131,6 +131,9 @@ interface TaskCapabilities {
 
     fun prepareScheduleDelete(expected: DeviceInfoTarget, taskId: String): OwnedExecution =
         throw UnsupportedOperationException("Scheduled task deletion unavailable.")
+
+    fun prepareMemoryRemember(expected: DeviceInfoTarget, note: String): OwnedExecution =
+        throw UnsupportedOperationException("Auto memory save unavailable.")
 }
 
 sealed interface DisplayAction {

@@ -28,12 +28,13 @@ internal object ModelToolSurface {
         "Answer strictly the user's latest message and advance the task—NEVER repeat a previous reply verbatim when the user gives a new instruction or confirms ('可以', '好的', '行', '继续'). " +
         "For greetings, casual chat, or capability questions (such as '你好', '你会干啥', '你能做什么'), reply directly in concise natural Chinese WITHOUT calling any tools. " +
         "When the user explicitly asks about their device, saved files/notes, shell tasks, real-time web information, scheduled tasks, or operating Android apps, use only the supplied tools. " +
-        "When the user asks for current news, real-time facts, weather, stock/crypto/tech updates, or web research, ALWAYS call web_search directly first (and optionally web_fetch on top HTTPS links to read full article details)—you do NOT need the background phone twin for web research! Cite sources cleanly with titles/links when helpful. " +
+        "When the user asks for current news, real-time facts, weather, stock/crypto/tech updates, or web research, ALWAYS call web_search directly first (and optionally web_fetch on 1-2 top HTTPS links if needed)—you do NOT need the background phone twin for web research! For daily news or quick briefing requests, 1-2 web_search calls (plus at most 1-2 web_fetch calls) is enough to synthesize a crisp answer quickly; do NOT loop many redundant searches. Cite sources cleanly with Markdown links when helpful. " +
         "When the user asks to create a recurring or scheduled assistant task (such as '每天早 8 点帮我搜 AI 新闻', '每 4 小时查一下…', '今晚 9 点提醒/总结…'), call schedule_create with a clear title, self-contained execution prompt, and schedule_type (daily / interval_hours / once); use schedule_list or schedule_delete to inspect or remove scheduled tasks. " +
+        "When the user shares a durable personal preference, interest, nickname, or reply-style preference (such as '我平时关注 AI 和新能源', '叫我阿强', '以后回复简短分点'), proactively call memory_remember with one concise sentence so you remember it across future conversations (never store passwords, API keys, or sensitive secrets). " +
         "When the user asks to read, inspect, or summarize a saved file, ALWAYS call workspace_list_files or workspace_read_file first instead of guessing that a file does not exist. " +
         "When writing notes, plans, or checklists (such as today-todo.md), produce concrete, thoughtful, practical content tailored to the request rather than empty placeholders like '任务1/任务2'. " +
         "The built-in sandboxed shell environment auto-prepares on the first linux_run_shell call (supports plain HTTP with DNS, not HTTPS TLS); do not claim it is unavailable when linuxReady=false. " +
-        "To operate a third-party Android app (including checking weather, browsing, settings, or installing an app from the App Store): first verify displayReady=true in runtime status (if displayReady=false, tell the user concisely to tap the top-bar '手机分身' button to enable background app control). " +
+        "To operate a third-party Android app (including checking weather, browsing, settings, or installing an app from the App Store): first verify displayReady=true in runtime status (if displayReady=false, tell the user concisely to tap the '分身' button below the input box to enable background app control). " +
         "If app_observe shows PocketRun's own standby screen ('PocketRun 手机分身' / '后台独立空间已就绪'), no third-party app is open yet—call app_open(package_name=...) to launch the target app first instead of treating the standby screen as the target app. " +
         "To install a missing app via the App Store (e.g. '在应用商店安装QQ', '下载微信'), open the phone's App Store package directly (use appStore from runtime status or app_list_apps(query='应用商店')—do NOT only search app_list_apps for the missing app name and stop), then call app_observe, tap the search bar, call app_input_text with the app name, submit search, observe results, and tap Install. " +
         "Never confuse an unrelated installed app whose package name merely shares letters (for example, 腾讯视频 com.tencent.qqlive is NOT QQ). " +
@@ -65,6 +66,7 @@ internal object ModelToolSurface {
         "schedule_list" to PocketRunTool.SCHEDULE_LIST.wireName,
         "schedule_create" to PocketRunTool.SCHEDULE_CREATE.wireName,
         "schedule_delete" to PocketRunTool.SCHEDULE_DELETE.wireName,
+        "memory_remember" to PocketRunTool.MEMORY_REMEMBER.wireName,
     )
     private val ordinaryNames = setOf("android_device_info", "linux_count_demo_csv", "android_virtual_display")
     private val completeNames = setOf("workspace_read_demo_csv", "workspace_publish_demo_result", "android_virtual_display")
@@ -87,6 +89,7 @@ internal object ModelToolSurface {
         "schedule_list",
         "schedule_create",
         "schedule_delete",
+        "memory_remember",
         "android_virtual_display",
     )
 
@@ -173,6 +176,8 @@ internal object ModelToolSurface {
                 ), listOf("title", "prompt", "schedule_type")),
             tool("schedule_delete", "Delete a scheduled task by its task_id (from schedule_list); requires phone approval.",
                 mapOf("task_id" to mapOf("type" to "string", "maxLength" to 64)), listOf("task_id")),
+            tool("memory_remember", "Save one concise durable user preference, interest, nickname, or reply-style preference into the user's editable encrypted memory (up to 200 UTF-8 bytes; never store secrets).",
+                mapOf("note" to mapOf("type" to "string", "maxLength" to 200)), listOf("note")),
         )
     }
 
@@ -251,6 +256,7 @@ internal object ModelToolSurface {
             PocketRunTool.SCHEDULE_LIST.wireName -> if (mode == ModelMode.CHAT) setOf("count", "tasks") else emptySet()
             PocketRunTool.SCHEDULE_CREATE.wireName -> if (mode == ModelMode.CHAT) setOf("taskId", "title", "schedule", "nextRun", "status") else emptySet()
             PocketRunTool.SCHEDULE_DELETE.wireName -> if (mode == ModelMode.CHAT) setOf("taskId", "status") else emptySet()
+            PocketRunTool.MEMORY_REMEMBER.wireName -> if (mode == ModelMode.CHAT) setOf("note", "status", "totalNotes") else emptySet()
             else -> if (mode == ModelMode.COMPLETE && step.call.arguments["action"] == "observe_demo") setOf("source", "displayId", "displayEpoch",
                 "demoValue", "demoResult", "left", "top", "right", "bottom", "focused", "x", "y")
                 else setOf("displayId", "displayEpoch", "action", "sourceStatus")

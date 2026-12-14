@@ -332,6 +332,7 @@ class TaskHost private constructor(
                     is ParsedAction.ScheduleDelete -> capabilities.prepareScheduleDelete(binding.target, action.taskId)
                     else -> error("Schedule action was bound")
                 }
+                is Binding.Memory -> capabilities.prepareMemoryRemember(binding.target, binding.note)
                 is Binding.Linux -> capabilities.prepareCountDemoCsv(binding.target, binding.csv)
                 is Binding.LinuxShell -> capabilities.prepareLinuxShell(binding.target, binding.command, binding.timeoutSec)
                 is Binding.Workspace -> when (val action = binding.action) {
@@ -630,6 +631,12 @@ class TaskHost private constructor(
             if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Scheduled tasks store is unavailable.")
             Binding.Schedule(target, action)
         }
+        is ParsedAction.MemoryRemember -> {
+            val target = snapshot("Memory capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Memory store is unavailable.")
+            Binding.Memory(target, action.note)
+        }
         is ParsedAction.OpenApp,
         ParsedAction.ObserveApp,
         is ParsedAction.AppTap,
@@ -713,6 +720,14 @@ class TaskHost private constructor(
                 }
             }
             is Binding.Schedule -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
+            is Binding.Memory -> {
                 val current = capabilities.currentDeviceInfoTarget()
                 when {
                     !current.available -> "BACKEND_DEATH"
@@ -810,6 +825,10 @@ class TaskHost private constructor(
                     else -> Unit
                 }
             }
+            is Binding.Memory -> parts += listOf(
+                "packageUid" to binding.target.packageUid.toString(),
+                "note" to binding.note,
+            )
             is Binding.Linux -> parts += listOf(
                 "packageUid" to binding.target.packageUid.toString(),
                 "rootfsGeneration" to binding.target.rootfsGeneration,
@@ -934,6 +953,7 @@ class TaskHost private constructor(
             is ParsedAction.ScheduleDelete -> "删除定时任务 ${act.taskId}"
             else -> "定时任务调度 · UID ${value.target.packageUid}"
         }
+        is Binding.Memory -> "保存偏好记忆「${value.note.take(40)}」"
         is Binding.Linux -> "${CanonicalChildPath.DEMO_GUEST_PATH} · rootfs ${value.target.rootfsGeneration} · UID ${value.target.packageUid}"
         is Binding.LinuxShell -> "PRoot/Alpine Shell（/workspace · 超时 ${value.timeoutSec}s）· UID ${value.target.packageUid}"
         is Binding.Workspace -> "private ${if (value.action == ParsedAction.ReadDemoCsv) "items.csv disclosure" else "result.txt no-overwrite publication"} · input ${value.target.inputDigest} · UID ${value.target.packageUid}"
@@ -980,6 +1000,9 @@ class TaskHost private constructor(
             override val backendEpoch = "app:${target.packageUid}"
         }
         data class Schedule(val target: DeviceInfoTarget, val action: ParsedAction) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
+        data class Memory(val target: DeviceInfoTarget, val note: String) : Binding {
             override val backendEpoch = "app:${target.packageUid}"
         }
         data class Linux(val target: LinuxTarget, val csv: Path) : Binding {

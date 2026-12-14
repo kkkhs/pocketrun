@@ -1,9 +1,12 @@
 package io.github.kkkhs.pocketrun.taskhost
 
+import com.anthropic.models.messages.Base64ImageSource
 import com.anthropic.models.messages.ContentBlockParam
+import com.anthropic.models.messages.ImageBlockParam
 import com.anthropic.models.messages.Message
 import com.anthropic.models.messages.MessageParam
 import com.anthropic.models.messages.StopReason
+import com.anthropic.models.messages.TextBlockParam
 import com.anthropic.models.messages.ToolResultBlockParam
 import io.github.kkkhs.pocketrun.WorkspaceSession
 import org.junit.Assert.assertEquals
@@ -188,6 +191,96 @@ class OpenAiModelTransportTest {
             }
         } finally {
             Files.walk(dir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+        }
+    }
+
+    @Test
+    fun serializesMultimodalImageBlocksIntoOpenAiImageUrlPayload() {
+        val capturedBodies = CopyOnWriteArrayList<String>()
+        val sseReply = listOf(
+            """data: {"id":"chatcmpl-img","choices":[{"index":0,"delta":{"content":"这是一张收据照片。"},"finish_reason":null}]}""",
+            """data: {"id":"chatcmpl-img","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":12}}""",
+            "data: [DONE]",
+        ).joinToString("\n\n", postfix = "\n\n")
+
+        ServerSocket(0).use { server ->
+            val thread = Thread {
+                server.accept().use { s ->
+                    val input = BufferedInputStream(s.getInputStream())
+                    val headerBytes = ByteArrayOutputStream()
+                    var prev3 = 0
+                    var prev2 = 0
+                    var prev1 = 0
+                    while (true) {
+                        val b = input.read()
+                        if (b < 0) break
+                        headerBytes.write(b)
+                        if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) break
+                        prev3 = prev2
+                        prev2 = prev1
+                        prev1 = b
+                    }
+                    val headerText = headerBytes.toString(Charsets.ISO_8859_1.name())
+                    val contentLength = headerText.lineSequence()
+                        .firstOrNull { it.lowercase().startsWith("content-length:") }
+                        ?.substringAfter(':')?.trim()?.toInt() ?: 0
+                    val rawBody = ByteArray(contentLength)
+                    var read = 0
+                    while (read < contentLength) {
+                        val n = input.read(rawBody, read, contentLength - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                    capturedBodies += String(rawBody, 0, read, Charsets.UTF_8)
+                    val body = sseReply.toByteArray(Charsets.UTF_8)
+                    val header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                    s.getOutputStream().write(header.toByteArray(Charsets.UTF_8))
+                    s.getOutputStream().write(body)
+                    s.getOutputStream().flush()
+                }
+            }.apply { isDaemon = true; start() }
+
+            val credential = ModelCredential(
+                ModelSettings("https://api.openai.com/v1", "qwen3.8-flash", ModelProtocol.OPENAI),
+                "sk-demo-not-a-real-key-123456",
+            )
+            val transport = OpenAiModelTransport(
+                credential = credential,
+                mode = ModelMode.CHAT,
+                endpointOverride = "http://127.0.0.1:${server.localPort}/v1/chat/completions",
+            )
+            try {
+                val done = CountDownLatch(1)
+                val res = AtomicReference<Result<Message>>()
+                val multimodalUser = MessageParam.ofUserOfContentBlockParams(
+                    listOf(
+                        ContentBlockParam.ofImage(
+                            ImageBlockParam.builder()
+                                .source(
+                                    Base64ImageSource.builder()
+                                        .mediaType(Base64ImageSource.MediaType.IMAGE_JPEG)
+                                        .data("AQIDBA==")
+                                        .build(),
+                                )
+                                .build(),
+                        ),
+                        ContentBlockParam.ofText(TextBlockParam.builder().text("帮我看看这张图").build()),
+                    ),
+                )
+                transport.requestStreaming(listOf(multimodalUser), onTextDelta = {}) {
+                    res.set(it)
+                    done.countDown()
+                }
+                assertTrue(done.await(4, TimeUnit.SECONDS))
+                val msg = res.get().getOrThrow()
+                assertEquals("这是一张收据照片。", msg.content().single { it.isText() }.asText().text())
+                assertTrue(capturedBodies.single().contains("\"type\":\"image_url\""))
+                assertTrue(capturedBodies.single().contains("data:image/jpeg;base64,AQIDBA=="))
+                assertTrue(capturedBodies.single().contains("帮我看看这张图"))
+            } finally {
+                transport.close()
+                thread.join(2_000)
+            }
         }
     }
 }

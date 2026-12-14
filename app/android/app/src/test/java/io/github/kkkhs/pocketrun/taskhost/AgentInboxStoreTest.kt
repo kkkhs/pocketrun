@@ -12,6 +12,7 @@ class AgentInboxStoreTest {
     fun cleansMarkdownIntoReadableSummaryPreview() {
         val md = """
             ### 今日 AI 早报
+            - **结论**：能力跳级加速落地
             1. **[OpenAI 发布新模型](https://example.com/1)** — 推理速度翻倍
             2. `Jetpack Compose` 纯原生性能显著提升
         """.trimIndent()
@@ -19,7 +20,9 @@ class AgentInboxStoreTest {
         assertFalse(preview.contains("https://"))
         assertFalse(preview.contains("###"))
         assertFalse(preview.contains("**"))
+        assertFalse(preview.contains("· - "))
         assertTrue(preview.contains("今日 AI 早报"))
+        assertTrue(preview.contains("结论：能力跳级加速落地"))
         assertTrue(preview.contains("OpenAI 发布新模型"))
     }
 

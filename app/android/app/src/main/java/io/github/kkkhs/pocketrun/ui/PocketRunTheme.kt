@@ -1,6 +1,7 @@
 package io.github.kkkhs.pocketrun.ui
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -104,6 +105,14 @@ fun PocketRunTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
+                @Suppress("DEPRECATION")
+                run {
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                }
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.isAppearanceLightStatusBars = !useDark
                 controller.isAppearanceLightNavigationBars = !useDark

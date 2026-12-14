@@ -1,10 +1,14 @@
 package io.github.kkkhs.pocketrun
 
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,15 +49,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.ui.ArrowUpIcon
 import io.github.kkkhs.pocketrun.ui.CircleCloseButton
+import io.github.kkkhs.pocketrun.ui.CloseIcon
 import io.github.kkkhs.pocketrun.ui.LocalPocketColors
 import io.github.kkkhs.pocketrun.ui.PillButton
 import io.github.kkkhs.pocketrun.ui.PocketRunBrandMark
@@ -61,6 +69,7 @@ import io.github.kkkhs.pocketrun.ui.PocketRunTheme
 import io.github.kkkhs.pocketrun.ui.ShieldIcon
 import io.github.kkkhs.pocketrun.ui.StopSquareIcon
 import io.github.kkkhs.pocketrun.ui.StreamingMarkdownView
+import io.github.kkkhs.pocketrun.ui.formatByteSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -78,11 +87,13 @@ class QuickPromptActivity : ComponentActivity() {
         enableEdgeToEdge()
         val runtime = (application as MainApplication).runtime
         val sharedText = extractSharedText(intent)
+        val sharedImageUri = extractSharedImageUri(intent)
         setContent {
             QuickPromptOverlay(
                 runtime = runtime,
                 activity = this,
                 initialText = sharedText,
+                initialImageUri = sharedImageUri,
                 onDismiss = { finish() },
                 onExpandFullApp = {
                     startActivity(
@@ -117,6 +128,18 @@ class QuickPromptActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("image/")) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
+    }
+
     companion object {
         const val EXTRA_PREFILL = "quick_prefill"
         @Volatile
@@ -130,6 +153,7 @@ private fun QuickPromptOverlay(
     runtime: PocketRunRuntime,
     activity: ComponentActivity,
     initialText: String,
+    initialImageUri: Uri?,
     onDismiss: () -> Unit,
     onExpandFullApp: () -> Unit,
 ) {
@@ -142,12 +166,18 @@ private fun QuickPromptOverlay(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     var draft by remember { mutableStateOf(initialText) }
+    var attachedImage by remember { mutableStateOf<ChatImageAttachment?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var sentInThisPopup by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         if (!bootstrapped) runtime.agent.bootstrap()
+        if (initialImageUri != null) {
+            runCatching { runtime.agent.importImageAttachment(initialImageUri) }
+                .onSuccess { attachedImage = it }
+                .onFailure { error = it.message ?: "无法读取分享的图片。" }
+        }
         delay(120)
         runCatching { focusRequester.requestFocus() }
     }
@@ -299,6 +329,51 @@ private fun QuickPromptOverlay(
                     Text(error!!, color = colors.danger, fontSize = 12.5.sp)
                 }
 
+                val currentPhoto = attachedImage
+                if (currentPhoto != null) {
+                    val thumb = remember(currentPhoto.localPath) {
+                        runCatching { BitmapFactory.decodeFile(currentPhoto.localPath) }.getOrNull()
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceAlt)
+                            .padding(8.dp),
+                    ) {
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = "已分享的图片",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("已附带分享图片", color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${currentPhoto.width}×${currentPhoto.height} · ${formatByteSize(currentPhoto.bytes.toLong())}",
+                                color = colors.muted,
+                                fontSize = 11.5.sp,
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(colors.surface)
+                                .clickable { attachedImage = null },
+                        ) {
+                            CloseIcon(colors.muted, 10.dp)
+                        }
+                    }
+                }
+
                 // Compact input pill with sculpted border
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -315,7 +390,12 @@ private fun QuickPromptOverlay(
                         modifier = Modifier.weight(1f),
                     ) {
                         if (draft.isEmpty()) {
-                            Text("直接吩咐一句，例如：帮我总结刚才复制的内容…", color = colors.muted, fontSize = 14.5.sp)
+                            Text(
+                                text = if (attachedImage != null) "问问关于这张图的问题，或直接发送…" else "直接吩咐一句，或粘贴一段文字…",
+                                color = colors.muted,
+                                fontSize = 14.5.sp,
+                                maxLines = 1,
+                            )
                         }
                         BasicTextField(
                             value = draft,
@@ -340,7 +420,7 @@ private fun QuickPromptOverlay(
                             StopSquareIcon(colors.danger, 13.dp)
                         }
                     } else {
-                        val canSend = draft.isNotBlank()
+                        val canSend = draft.isNotBlank() || attachedImage != null
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -349,8 +429,10 @@ private fun QuickPromptOverlay(
                                 .background(if (canSend) colors.accent else colors.border)
                                 .clickable(enabled = canSend) {
                                     val clean = draft.trim()
-                                    if (clean.isEmpty()) return@clickable
+                                    val img = attachedImage
+                                    if (clean.isEmpty() && img == null) return@clickable
                                     draft = ""
+                                    attachedImage = null
                                     error = null
                                     sentInThisPopup = true
                                     focusManager.clearFocus(force = true)
@@ -358,10 +440,16 @@ private fun QuickPromptOverlay(
                                     scope.launch {
                                         runCatching {
                                             runtime.agent.createNewConversation()
-                                            runtime.agent.sendChatMessage(clean, includeMemory = true, activity = activity)
+                                            runtime.agent.sendChatMessage(
+                                                prompt = clean,
+                                                includeMemory = true,
+                                                activity = activity,
+                                                image = img,
+                                            )
                                         }.onFailure {
                                             error = it.message ?: "发送失败。"
                                             draft = clean
+                                            attachedImage = img
                                         }
                                     }
                                 },

@@ -25,6 +25,7 @@ enum class PocketRunTool(val wireName: String) {
     SCHEDULE_LIST("schedule.list"),
     SCHEDULE_CREATE("schedule.create"),
     SCHEDULE_DELETE("schedule.delete"),
+    MEMORY_REMEMBER("memory.remember"),
     ANDROID_VIRTUAL_DISPLAY("android.virtual_display_observe_or_demo_input");
 
     companion object {
@@ -146,6 +147,11 @@ internal sealed interface ParsedAction {
     data class ScheduleDelete(val taskId: String) : ParsedAction {
         override val tool = PocketRunTool.SCHEDULE_DELETE
         override val approvalRequired = true
+    }
+
+    data class MemoryRemember(val note: String) : ParsedAction {
+        override val tool = PocketRunTool.MEMORY_REMEMBER
+        override val approvalRequired = false
     }
 
     sealed interface Display : ParsedAction {
@@ -366,6 +372,16 @@ internal object ToolSchema {
                 val taskId = strictString(copied, "task_id", 64).trim()
                 reject(taskId.matches(Regex("sched_[a-f0-9]{16}")), "INVALID_TASK_ID", "Invalid scheduled task ID.")
                 ParsedAction.ScheduleDelete(taskId)
+            }
+            PocketRunTool.MEMORY_REMEMBER -> {
+                exactKeys(copied, setOf("note"))
+                val note = strictString(copied, "note", 200).trim()
+                reject(
+                    note.isNotEmpty() && note.none { it.code < 0x20 && it != '\n' && it != '\t' },
+                    "INVALID_MEMORY_NOTE",
+                    "Memory note must be non-empty concise text.",
+                )
+                ParsedAction.MemoryRemember(note)
             }
             PocketRunTool.ANDROID_VIRTUAL_DISPLAY -> parseDisplay(copied)
         }

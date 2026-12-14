@@ -131,6 +131,21 @@ class ToolContractTest {
         assertEquals(first, RequestHasher.hash(listOf("a" to "bc", "d" to "")))
     }
 
+    @Test
+    fun memoryRememberToolValidatesNoteAndRunsWithoutApproval() {
+        val parsed = ToolSchema.validate(
+            RawToolCall("memory.remember", mapOf("note" to "称呼用户为阿强，回复简短分点")),
+        )
+        assertEquals(ParsedAction.MemoryRemember("称呼用户为阿强，回复简短分点"), parsed)
+        assertTrue(!parsed.approvalRequired)
+        validation("INVALID_MEMORY_NOTE") {
+            ToolSchema.validate(RawToolCall("memory.remember", mapOf("note" to "   ")))
+        }
+        validation("STRING_TOO_LONG") {
+            ToolSchema.validate(RawToolCall("memory.remember", mapOf("note" to "a".repeat(201))))
+        }
+    }
+
     private fun displayCall(action: String, displayId: Any, epoch: Any,
         extras: Map<String, Any?> = emptyMap()): RawToolCall = RawToolCall(
         "android.virtual_display_observe_or_demo_input",

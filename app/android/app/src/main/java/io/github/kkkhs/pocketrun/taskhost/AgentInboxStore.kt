@@ -69,18 +69,24 @@ internal object AgentInboxCodec {
     private val mapper = ObjectMapper()
     private val ITEM_ID_REGEX = Regex("inbox_[a-f0-9]{16}")
     private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\(([^)]+)\\)")
-    private val MARKDOWN_DECOR_REGEX = Regex("[#*`>_~]+")
+    private val MARKDOWN_INLINE_REGEX = Regex("[*`_~]+")
+    private val MARKDOWN_BLOCK_REGEX = Regex("^[#>]+\\s*")
 
     fun newItemId(): String = "inbox_" + UUID.randomUUID().toString().replace("-", "").take(16)
 
     fun cleanSummaryPreview(markdown: String, maxChars: Int = 180): String {
         val noLinks = MARKDOWN_LINK_REGEX.replace(markdown, "$1")
-        val noDecor = MARKDOWN_DECOR_REGEX.replace(noLinks, " ")
-        val collapsed = noDecor
+        val noInline = MARKDOWN_INLINE_REGEX.replace(noLinks, "")
+        val collapsed = noInline
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
-            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .map { line ->
+                MARKDOWN_BLOCK_REGEX.replace(line.trim(), "")
+                    .replace(Regex("^[-•+]\\s+"), "")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+            }
             .filter { it.isNotEmpty() && !it.startsWith("|---") && !it.startsWith("---") }
             .joinToString(" · ")
         val trimmed = collapsed.trim()

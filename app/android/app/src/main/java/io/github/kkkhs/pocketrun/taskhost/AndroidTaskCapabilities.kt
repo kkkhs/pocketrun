@@ -42,6 +42,7 @@ internal class AndroidTaskCapabilities(
     },
     private val scheduledTaskRepository: ScheduledTaskRepository? = null,
     private val webClient: WebSearchClient = WebSearchClient(),
+    private val onRememberPreference: ((String) -> Pair<String, Int>)? = null,
 ) : TaskCapabilities, Closeable {
     private val lock = Any()
     private val packageUid = Process.myUid()
@@ -304,6 +305,23 @@ internal class AndroidTaskCapabilities(
                 linkedMapOf(
                     "taskId" to taskId,
                     "status" to "deleted",
+                ),
+            )
+        }
+    }
+
+    override fun prepareMemoryRemember(expected: DeviceInfoTarget, note: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Memory binding changed." }
+        }
+        val saver = onRememberPreference ?: throw IllegalStateException("Memory saver is not configured.")
+        return ImmediateExecution {
+            val (status, totalNotes) = saver(note)
+            ToolResult(
+                linkedMapOf(
+                    "note" to WebSearchClient.truncateUtf8(note.trim(), 200).first,
+                    "status" to status,
+                    "totalNotes" to totalNotes.toString(),
                 ),
             )
         }

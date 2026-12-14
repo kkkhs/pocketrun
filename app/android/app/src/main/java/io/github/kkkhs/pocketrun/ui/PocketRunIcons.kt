@@ -546,3 +546,101 @@ fun EditIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
         drawPath(pen, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun MicIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.11f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.34f, h * 0.14f),
+            size = Size(w * 0.32f, h * 0.44f),
+            cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
+            style = stroke,
+        )
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.22f, h * 0.34f),
+            size = Size(w * 0.56f, h * 0.38f),
+            style = stroke,
+        )
+        drawLine(color, Offset(w * 0.5f, h * 0.72f), Offset(w * 0.5f, h * 0.88f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun ImageIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.1f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.18f),
+            size = Size(w * 0.72f, h * 0.64f),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+            style = stroke,
+        )
+        drawCircle(color = color, radius = w * 0.07f, center = Offset(w * 0.34f, h * 0.37f))
+        val hills = Path().apply {
+            moveTo(w * 0.18f, h * 0.74f)
+            lineTo(w * 0.44f, h * 0.5f)
+            lineTo(w * 0.58f, h * 0.62f)
+            lineTo(w * 0.7f, h * 0.48f)
+            lineTo(w * 0.84f, h * 0.72f)
+        }
+        drawPath(hills, color, style = stroke)
+    }
+}
+
+@Composable
+fun CameraIcon(color: Color, size: Dp = 17.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.1f
+        val stroke = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val body = Path().apply {
+            moveTo(w * 0.14f, h * 0.36f)
+            quadraticTo(w * 0.14f, h * 0.28f, w * 0.22f, h * 0.28f)
+            lineTo(w * 0.33f, h * 0.28f)
+            lineTo(w * 0.39f, h * 0.18f)
+            lineTo(w * 0.61f, h * 0.18f)
+            lineTo(w * 0.67f, h * 0.28f)
+            lineTo(w * 0.78f, h * 0.28f)
+            quadraticTo(w * 0.86f, h * 0.28f, w * 0.86f, h * 0.36f)
+            lineTo(w * 0.86f, h * 0.74f)
+            quadraticTo(w * 0.86f, h * 0.82f, w * 0.78f, h * 0.82f)
+            lineTo(w * 0.22f, h * 0.82f)
+            quadraticTo(w * 0.14f, h * 0.82f, w * 0.14f, h * 0.74f)
+            close()
+        }
+        drawPath(body, color, style = stroke)
+        drawCircle(color = color, radius = w * 0.15f, center = Offset(w * 0.5f, h * 0.54f), style = stroke)
+    }
+}
+
+@Composable
+fun SparkleIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val star = Path().apply {
+            moveTo(w * 0.5f, h * 0.1f)
+            quadraticTo(w * 0.52f, h * 0.48f, w * 0.9f, h * 0.5f)
+            quadraticTo(w * 0.52f, h * 0.52f, w * 0.5f, h * 0.9f)
+            quadraticTo(w * 0.48f, h * 0.52f, w * 0.1f, h * 0.5f)
+            quadraticTo(w * 0.48f, h * 0.48f, w * 0.5f, h * 0.1f)
+            close()
+        }
+        drawPath(star, color)
+    }
+}

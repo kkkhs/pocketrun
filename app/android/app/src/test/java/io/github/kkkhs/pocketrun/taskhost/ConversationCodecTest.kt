@@ -14,7 +14,13 @@ class ConversationCodecTest {
             createdAtMillis = 1_000L,
             updatedAtMillis = 2_000L,
             messages = listOf(
-                ChatMessage(ConversationCodec.newMessageId(), "user", "帮我看看工作区里有哪些文件", 1_000L),
+                ChatMessage(
+                    id = ConversationCodec.newMessageId(),
+                    role = "user",
+                    text = "帮我看看工作区里有哪些文件",
+                    timestampMillis = 1_000L,
+                    imagePath = "/data/user/0/io.github.kkkhs.pocketrun/files/chat_attachments/img_demo.jpg",
+                ),
                 ChatMessage(
                     id = ConversationCodec.newMessageId(),
                     role = "assistant",

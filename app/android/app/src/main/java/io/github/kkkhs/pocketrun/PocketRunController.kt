@@ -22,6 +22,7 @@ import io.github.kkkhs.pocketrun.taskhost.AppUiDecision
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
 import io.github.kkkhs.pocketrun.taskhost.ChatConversation
 import io.github.kkkhs.pocketrun.taskhost.ChatEngine
+import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
 import io.github.kkkhs.pocketrun.taskhost.CleanupState
@@ -97,14 +98,18 @@ enum class ThemePreference(val wireName: String, val label: String) {
  * via push-driven StateFlows (zero 50ms JS bridge polling, zero JSON round-trips for streaming).
  */
 internal class PocketRunController(private val context: Context) : Closeable {
+    private val memoryStore = MemoryStore(context)
     private val scheduledTaskStore = ScheduledTaskStore(context, onChanged = ::onScheduledTasksChanged)
-    private val adapter = AndroidTaskCapabilities(context, scheduledTaskRepository = scheduledTaskStore)
+    private val adapter = AndroidTaskCapabilities(
+        context = context,
+        scheduledTaskRepository = scheduledTaskStore,
+        onRememberPreference = ::rememberPreferenceFromAgent,
+    )
     private val host = TaskHost(adapter, approvalTtlMillis = 120_000L)
     private val task = SingleTaskContext(host)
     private val modelStore = ModelCredentialStore(context)
     private val modelSeedPrefs = context.getSharedPreferences("pocketrun_model_seed", Context.MODE_PRIVATE)
     private val chatPrefs = context.getSharedPreferences("pocketrun_chat_prefs", Context.MODE_PRIVATE)
-    private val memoryStore = MemoryStore(context)
     private val conversationStore = ConversationStore(context)
     private val inboxStore = AgentInboxStore(context)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-Controller") }
@@ -151,7 +156,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
     val modelProfiles: StateFlow<List<ModelProfileSummary>> = _modelProfiles.asStateFlow()
 
     private val _approvalMode = MutableStateFlow(
-        ChatApprovalMode.fromWireName(chatPrefs.getString(KEY_CHAT_APPROVAL_MODE, null)),
+        chatPrefs.getString(KEY_CHAT_APPROVAL_MODE, null)?.let(ChatApprovalMode::fromWireName)
+            ?: ChatApprovalMode.AUTO_SAFE,
     )
     val approvalMode: StateFlow<ChatApprovalMode> = _approvalMode.asStateFlow()
 
@@ -273,13 +279,37 @@ internal class PocketRunController(private val context: Context) : Closeable {
         prompt: String,
         includeMemory: Boolean,
         activity: Activity?,
+        image: ChatImageAttachment? = null,
     ): ChatRuntimeStatus = runSerialized {
         sendChatMessageLocked(
             requestedConversationId = _activeConversation.value?.id,
             prompt = prompt,
             includeMemory = includeMemory,
             activity = activity,
+            image = image,
         )
+    }
+
+    suspend fun importImageAttachment(uri: android.net.Uri): ChatImageAttachment = runSerialized {
+        ImageAttachmentStore.importFromUri(context, uri)
+    }
+
+    fun loadImageAttachment(localPath: String): ChatImageAttachment? =
+        ImageAttachmentStore.loadFromLocalPath(localPath)
+
+    fun createCameraCaptureFileAndUri(): Pair<java.io.File, android.net.Uri> =
+        ImageAttachmentStore.createCameraCaptureFileAndUri(context)
+
+    private fun rememberPreferenceFromAgent(rawNote: String): Pair<String, Int> {
+        val clean = rawNote.trim().replace('\r', ' ')
+        val snap = memoryStore.snapshot()
+        if (snap.notes.any { it.text.equals(clean, ignoreCase = true) }) {
+            return "already_saved" to snap.notes.size
+        }
+        val targetId = if (snap.notes.size >= MemoryCodec.MAX_NOTES) snap.notes.first().id else ""
+        val updated = memoryStore.save(snap.revision, targetId, clean, beforeCommit = {})
+        _memory.value = updated
+        return (if (targetId.isEmpty()) "saved" else "updated_oldest") to updated.notes.size
     }
 
     private fun sendChatMessageLocked(
@@ -287,6 +317,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
         prompt: String,
         includeMemory: Boolean,
         activity: Activity?,
+        image: ChatImageAttachment? = null,
     ): ChatRuntimeStatus {
         check(!disposed) { "对话模块已关闭。" }
         check(Build.VERSION.SDK_INT >= 26) { "需要 Android 8.0 及以上系统。" }
@@ -297,7 +328,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
         val memorySelection = if (includeMemory) {
             val snap = memoryStore.snapshot()
             if (snap.notes.isNotEmpty()) {
-                MemoryCodec.select(snap, snap.notes.take(MemoryCodec.MAX_SELECTED).map { it.id })
+                MemoryCodec.select(snap, snap.notes.takeLast(MemoryCodec.MAX_SELECTED).map { it.id })
             } else {
                 null
             }
@@ -324,7 +355,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
             "$appStoreHint; approvalMode=${chatEngine.approvalMode().wireName}"
         val source = ModelTransports.create(credential, ModelMode.CHAT)
         try {
-            val status = chatEngine.send(requestedConversationId, prompt, source, observation, memorySelection)
+            val status = chatEngine.send(requestedConversationId, prompt, source, observation, memorySelection, image)
             _chatRuntime.value = status
             refreshConversationsLocked(selectFirstIfEmpty = false, forceSelectId = status.conversationId)
             return status

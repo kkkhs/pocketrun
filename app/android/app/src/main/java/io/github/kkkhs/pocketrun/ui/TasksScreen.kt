@@ -345,7 +345,7 @@ internal fun TasksScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        MetricMiniCard("待阅读", unreadCount.toString(), unreadCount > 0, colors, Modifier.weight(1f))
+                        MetricMiniCard("待处理", pendingCount.toString(), pendingCount > 0, colors, Modifier.weight(1f))
                         MetricMiniCard("今日产出", todayCount.toString(), false, colors, Modifier.weight(1f))
                         MetricMiniCard("定时助手", enabledTaskCount.toString(), false, colors, Modifier.weight(1f))
                     }
