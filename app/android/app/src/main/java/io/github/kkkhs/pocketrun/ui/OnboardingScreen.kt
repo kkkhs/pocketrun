@@ -116,7 +116,7 @@ internal fun OnboardingScreen(
                     )
                     OnboardingFeatureRow(
                         title = "越用越懂你的随身习惯",
-                        subtitle = "自动记住你的偏好与风格，数据全在手机端加密保存",
+                        subtitle = "自动记住你的偏好与风格，数据全程本机加密",
                         icon = { SparkleIcon(colors.accent, 16.dp) },
                         colors = colors,
                     )
@@ -164,7 +164,7 @@ internal fun OnboardingScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (active) colors.accentSoft else colors.surface)
+                                .background(if (active) colors.accentSoft else colors.surfaceAlt)
                                 .clickable {
                                     selectedPreset = preset
                                     endpoint = preset.endpoint
@@ -187,7 +187,8 @@ internal fun OnboardingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(colors.surface)
+                        .background(colors.cardElevated)
+                        .border(1.dp, colors.border, RoundedCornerShape(18.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -223,7 +224,7 @@ internal fun OnboardingScreen(
                 ) {
                     PillButton(
                         label = if (testing) "测试中…" else "测试连接",
-                        bg = colors.surface,
+                        bg = colors.surfaceAlt,
                         fg = colors.text,
                         enabled = !busy && !testing,
                         modifier = Modifier.weight(0.9f),

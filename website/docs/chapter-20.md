@@ -2,7 +2,7 @@
 sidebar_position: 20
 sidebar_label: 第 20 章：走向大众消费级体验与深度排雷
 title: 第 20 章：从极客玩具到大众日常助手——多模态识图、主动记忆、语音输入与三轮真机/模拟器深度排雷
-description: 面向大众消费者重构 PocketRun 的每日高频体验：零权限原生相册与拍照识图、系统分享图片直达、AI 自动记忆偏好、原生一键语音输入、去极客化界面，以及三轮实测中挖出并根治的 9 项真实 Bug 与体验细节。
+description: 面向大众消费者重构 PocketRun 的每日高频体验：零权限原生相册与拍照识图、系统分享图片直达、AI 自动记忆偏好、原生语音输入与朗读、一键测速引导、中文文档导入与全量防误删，以及四轮模拟器深度实测挖出并根治的 16 项真实 Bug 与体验细节。
 ---
 
 截至第 19 章，PocketRun 已经具备纯原生 Jetpack Compose 架构、实时联网检索、Android 原生 `AlarmManager` 定时任务以及「今日动态」收件箱。但如果把它交到一位**不写代码的普通大众用户**手里，仍然会遇到四道门槛：
@@ -12,7 +12,7 @@ description: 面向大众消费者重构 PocketRun 的每日高频体验：零�
 3. **不想打字时没有一键语音**：主流移动端助手在输入框为空时都会把发送键自然切换成麦克风。
 4. **界面仍有工程师味**：顶栏直出模型代号、审批默认每步弹窗确认、欢迎页缺少时段问候与开箱即用的生活场景。
 
-本章记录了 PocketRun **大众消费化 1.0** 的完整工程落地，以及随后在 **Android 16（API 36）ARM64** 模拟器上围绕亮/暗色视觉、多模态真图识别、自动记忆、联网搜索、定时闹钟与异常边界进行的**三轮深度实测与根因修复**。
+本章记录了 PocketRun **大众消费化 1.0—2.0** 的完整工程落地，以及随后在 **Android 16（API 36）ARM64** 模拟器上围绕首次引导、亮/暗色视觉、多模态真图识别、自动记忆、一键连接测速、开发者模式开关、零权限中文文档导入、全量删除二次确认与边界交互进行的**四轮深度实测与根因修复**。
 
 ---
 
@@ -54,9 +54,9 @@ description: 面向大众消费者重构 PocketRun 的每日高频体验：零�
 
 ---
 
-## 4. 三轮实测挖出并根治的 9 项真实 Bug 与体验细节
+## 4. 四轮模拟器深度实测挖出并根治的 16 项真实 Bug 与体验细节
 
-本次没有停留在「编译通过」，而是在专用 **Android 16（API 36）ARM64** 模拟器上连续执行了三轮端到端实测，逐屏审查截图与 UI 节点树，直接抓出并彻底修复了 **9 项靠静态看代码极难察觉的问题**：
+本次没有停留在「编译通过」，而是在专用 **Android 16（API 36）ARM64** 模拟器上连续执行了四轮端到端实测（消费化 1.0 三轮 + 消费化 2.0 专项复测），逐屏审查截图与 UI 节点树，直接抓出并彻底修复了 **16 项靠静态看代码极难察觉的问题**：
 
 | # | 实测发现的真实问题 | 根因定位 | 彻底修复方案 |
 | --- | --- | --- | --- |
@@ -69,16 +69,24 @@ description: 面向大众消费者重构 PocketRun 的每日高频体验：零�
 | 7 | **模型额度耗尽返回 `403 + insufficient_quota` 被误报为「API Key 无权限」；失败重试丢失原图** | `OpenAiModelTransport` 丢弃了错误 JSON 中的结构化分类；`ChatScreen` 重试回调只回传文字未重载 `imagePath` | 脱敏提取 `:QUOTA` / `:NO_VISION` / `:CONTEXT_LIMIT` 给出精准人话指引；重试与重说均自动重载原图附件 |
 | 8 | **今日动态摘要残留 `· - ` 符号，且 KPI「待阅读 0」与「1 项待处理」视觉打架** | `AgentInboxCodec.cleanSummaryPreview` 未剥离行首 Markdown 列表符，加粗替换为多余空格；首张 KPI 仅统计 `UNREAD` | 行首剥离 `- / • / +`、行内装饰符置空；首张 KPI 与筛选统一为「待处理」，并在 `+` 工具面板同步展示待处理条数 |
 | 9 | **后台审批/执行期间点「新建对话」，空白页仍显示旧会话审批卡** | `LiveRuntimeBlock` 与 `showWelcome` 未按 `chatRuntime.conversationId == activeConversation?.id` 隔离 | 按会话 ID 严格隔离运行时块；切到其他对话时顶部轻提示「另一段对话正在执行/等待确认 · 返回查看 ›」 |
+| 10 | **首次引导第 3 张卡片末字孤行折行（「存」）** | 浅/深色 1080p 屏宽下副标题偏长 1 个汉字 | 精简为「自动记住你的偏好与风格，数据全程本机加密」，3 张卡片全部严格单行对齐 |
+| 11 | **首次引导第 2 步「测试连接」按钮与未选预设胶囊在浅色背景几乎隐身** | 纯白 `colors.surface` 按钮直接叠在纯白无边框卡片上，缺乏对比度 | 卡片补齐 `1.dp colors.border`，次级按钮与未选预设胶囊切换为 `colors.surfaceAlt` + 描边，空密钥提示由「首次保存请先粘贴…」改为通用「请先粘贴有效的 API Key。」 |
+| 12 | **「我的文件」空态两行提示在居中卡片内左对齐** | `Text` 缺少 `TextAlign.Center`，视觉重心偏移 | 补齐 `textAlign = TextAlign.Center`，与图标和标题居中对齐 |
+| 13 | **手动点「存动态」收藏的对话卡片在「今日动态」被误标为「定时简报」** | `InboxFeedCard` 仅按 `kind == BRIEFING` 判定标签，未区分 `taskId` 为空的手动收藏 | `kind == BRIEFING && taskId.isNullOrBlank()` 显示「收藏动态」并搭配 `SparkleIcon`，与自动定时简报清晰区分 |
+| 14 | **「动态与任务」与「我的文件」内联 Toast 导致列表上下跳动 ~115px，误触定时任务删除键** | 提示条内联排在 `LazyColumn` 上方，弹出及 2.2 秒消失时顶移下方全部卡片（实测点击 `删除定时任务` 时按钮刚好上移落空） | 统一升级为底部浮层 `AnimatedVisibility` Toast，并补齐编辑/删除按钮无障碍语义；实测 Toast 显示前后按钮坐标完全一致（`0 px` 偏移），`删除定时助手？` 弹窗稳定触发 |
+| 15 | **新建笔记或导入中文文档时，文件名被正则替换成 `____.md`** | 文件名清洗正则仅放行 ASCII `a-zA-Z0-9._-`，抹掉了汉字 | 统一收口至 `PocketRunController.sanitizeWorkspaceFileName`，改用 `[^\p{L}\p{N}._-]` 保留中文/Unicode，同时严守防路径穿越与 ≤ 80 UTF-8 字节上限（单测与模拟器实测导入 `读书笔记.txt` 完整保留） |
+| 16 | **系统无语音朗读引擎时点击「朗读 / 听一听」缺少明确提示** | AOSP 精简环境无系统 TTS 引擎时仅回调失败状态 | 懒加载初始化 + 友好浮层提示「当前设备未安装或未启用语音朗读引擎」，零崩溃并保持 5 按钮单行排版 |
 
 ---
 
 ## 5. Android 16 ARM64 端到端验收实拍
 
-经多轮修复并重编后，最终干净零凭据 ARM64 Release APK 体积为 **`8.04 MB`**（冷启动实测 **`125～189 ms`**，50 项核心 JVM 单元测试零失败，0 崩溃）：
+经四轮修复并重编后，最终干净零凭据 ARM64 Release APK 体积为 **`8.06 MB`**（`8,456,869 B`，冷启动实测 **`104～201 ms`**，11 组核心 JVM 单元测试全绿，0 崩溃）：
 
 - **真实多模态识图**：在模拟相册选中 `星云咖啡 · 消费小票` PNG（95.6 KB → 自动压至 56.9 KB JPEG），`qwen3.8-omni-flash` 13 秒内准确提取门店、单号、4 项明细 Markdown 表格、核验实付 `¥82.00` 及店内 Wi-Fi 密码，聊天气泡完整无裁剪。
 - **主动记忆与跨会话生效**：自动调用 `memory.remember` 落盘加密记忆并展示内联 `✦ 已记住… · 管理 ›` 胶囊，新建联网调研对话自动延续「结论在前、简短分点」偏好。
-- **一键早报定时任务与系统闹钟**：一键创建每天 `08:30` 的「每日AI与科技早报」，放行确认后 `adb shell dumpsys alarm` 实测确认系统真实挂载 `RTC_WAKEUP` 闹钟（`tag=*walarm*:io.github.kkkhs.pocketrun.action.TRIGGER_SCHEDULED_TASK`）。
+- **一键测速、开发者模式与安全护栏**：实测「设置与模型 → 测试连接」2.26 秒返回 `✓ 连接成功（2261ms），接口与密钥均可正常使用。`；「开发者模式」默认关闭隐藏原生内核诊断与原始模型 slug，开启后立即可见；删除对话、模型、文件、定时任务四处二次确认弹窗全部真机/模拟器点通。
+- **零权限中文文档导入与系统闹钟**：通过 Android `OpenDocument` 直接导入 `读书笔记.txt`（`92 B`）完整保留中文名且支持分享与新建笔记；一键创建每天 `08:30` 的「每日 AI 与科技早报」后，`adb shell dumpsys alarm` 实测确认系统真实挂载 `RTC_WAKEUP` 闹钟（`tag=*walarm*:io.github.kkkhs.pocketrun.action.TRIGGER_SCHEDULED_TASK`）。
 
 <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '1rem', margin: '1.25rem 0'}}>
   <figure style={{margin: 0}}>
@@ -104,6 +112,18 @@ description: 面向大众消费者重构 PocketRun 的每日高频体验：零�
   <figure style={{margin: 0}}>
     <img src={require('./assets/chapter-20-schedules-armed.png').default} alt="定时助手卡片（含编辑按钮与 AlarmManager 挂载）" style={{width: '100%', borderRadius: 12, border: '1px solid var(--ifm-color-emphasis-200)'}} />
     <figcaption style={{fontSize: '0.85rem', marginTop: 6}}>定时助手挂载系统闹钟，支持直接编辑与一键运行</figcaption>
+  </figure>
+  <figure style={{margin: 0}}>
+    <img src={require('./assets/chapter-20-onboarding.png').default} alt="消费级 3 卡片首次引导页（零孤行折行）" style={{width: '100%', borderRadius: 12, border: '1px solid var(--ifm-color-emphasis-200)'}} />
+    <figcaption style={{fontSize: '0.85rem', marginTop: 6}}>首次引导页：3 场景单行卡片与 1 分钟快速连接入口</figcaption>
+  </figure>
+  <figure style={{margin: 0}}>
+    <img src={require('./assets/chapter-20-files-import.png').default} alt="我的文件：零权限导入中文文档读书笔记.txt 与底部零抖动浮层 Toast" style={{width: '100%', borderRadius: 12, border: '1px solid var(--ifm-color-emphasis-200)'}} />
+    <figcaption style={{fontSize: '0.85rem', marginTop: 6}}>我的文件：零权限导入中文文档，底部浮层 Toast 零抖动</figcaption>
+  </figure>
+  <figure style={{margin: 0}}>
+    <img src={require('./assets/chapter-20-delete-confirm.png').default} alt="删除定时助手二次确认弹窗" style={{width: '100%', borderRadius: 12, border: '1px solid var(--ifm-color-emphasis-200)'}} />
+    <figcaption style={{fontSize: '0.85rem', marginTop: 6}}>全量防误删二次确认弹窗（对话 / 模型 / 文件 / 定时任务）</figcaption>
   </figure>
 </div>
 

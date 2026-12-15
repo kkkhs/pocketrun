@@ -720,7 +720,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull().orEmpty()
-        val safeName = sanitizeImportedFileName(rawName)
+        val safeName = sanitizeWorkspaceFileName(rawName, fallbackPrefix = "import")
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("无法读取所选文档。")
         val rawBytes = stream.use { input ->
@@ -747,17 +747,6 @@ internal class PocketRunController(private val context: Context) : Closeable {
         val read = adapter.readWorkspaceFileDirect(written.relativePath)
         refreshWorkspaceFilesLocked()
         WorkspaceFileContentUi(read.relativePath, read.content, read.bytes, read.sha256)
-    }
-
-    private fun sanitizeImportedFileName(rawName: String): String {
-        val cleaned = rawName.trim()
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .trimStart('.', '_')
-        if (cleaned.length in 1..60 && cleaned.contains('.')) return cleaned
-        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-        return if (cleaned.isNotEmpty()) "${cleaned.take(40)}.md" else "import_$stamp.md"
     }
 
     fun copyToClipboard(text: String): Boolean = runCatching {
@@ -1182,7 +1171,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     private fun friendlyModelError(error: Throwable): String = when (error.message) {
         "Invalid API credential." -> "API Key 格式无效（至少需要 16 位可见字符，且不能包含空格或换行）。"
-        "MODEL_CREDENTIAL_REQUIRED" -> "首次保存请先粘贴有效的 API Key。"
+        "MODEL_CREDENTIAL_REQUIRED" -> "请先粘贴有效的 API Key。"
         "Invalid model endpoint." -> "API 地址长度或格式无效。"
         "Invalid model identifier." -> "模型名称格式无效，请检查是否包含非法空格或字符。"
         "Unsupported model protocol." -> "不支持的模型协议类型。"
@@ -1222,5 +1211,41 @@ internal class PocketRunController(private val context: Context) : Closeable {
         private const val EXTRA_SHOW_FRAGMENT_ARGUMENTS = ":settings:show_fragment_args"
         private const val KEY_WIRELESS_DEBUGGING = "toggle_adb_wireless"
         private const val MAX_IMPORT_TEXT_BYTES = 12 * 1024
+
+        internal fun sanitizeWorkspaceFileName(rawName: String, fallbackPrefix: String = "note"): String {
+            val base = rawName.trim()
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+                .replace(Regex("_+"), "_")
+                .replace("..", "_")
+                .trimStart('.', '_')
+                .trimEnd('.')
+            if (base.isEmpty()) {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                return "${fallbackPrefix}_$stamp.md"
+            }
+            val dotIdx = base.lastIndexOf('.')
+            val (stemRaw, extRaw) = if (dotIdx in 1 until base.lastIndex) {
+                base.substring(0, dotIdx) to base.substring(dotIdx)
+            } else {
+                base to ".md"
+            }
+            val ext = if (extRaw.toByteArray(Charsets.UTF_8).size <= 12) extRaw else ".md"
+            val maxStemBytes = 80 - ext.toByteArray(Charsets.UTF_8).size
+            val sb = StringBuilder()
+            var usedBytes = 0
+            for (ch in stemRaw) {
+                val chBytes = ch.toString().toByteArray(Charsets.UTF_8).size
+                if (usedBytes + chBytes > maxStemBytes) break
+                sb.append(ch)
+                usedBytes += chBytes
+            }
+            val stem = sb.toString().trimEnd('.', '_')
+            return if (stem.isNotEmpty()) "$stem$ext" else {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                "${fallbackPrefix}_$stamp.md"
+            }
+        }
     }
 }

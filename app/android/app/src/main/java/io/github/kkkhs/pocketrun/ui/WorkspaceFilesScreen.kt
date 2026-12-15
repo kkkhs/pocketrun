@@ -2,6 +2,10 @@ package io.github.kkkhs.pocketrun.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,12 +43,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kkkhs.pocketrun.PocketRunController
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,10 +99,14 @@ internal fun WorkspaceFilesScreen(
 
     val pageBg = if (colors.dark) colors.background else Color(0xFFF7F9FC)
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageBg),
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -177,14 +190,6 @@ internal fun WorkspaceFilesScreen(
             }
         }
 
-        if (notice != null) {
-            Text(
-                text = notice!!,
-                color = colors.online,
-                fontSize = 12.5.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-        }
         if (error != null) {
             Text(
                 text = error!!,
@@ -212,7 +217,12 @@ internal fun WorkspaceFilesScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FolderIcon(colors.muted, 26.dp)
                         Text("还没有保存的文件", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("可以点上方「新建笔记」或「导入文本文档」，也可以在对话里让 AI 帮你整理保存。", color = colors.muted, fontSize = 13.sp)
+                        Text(
+                            text = "可以点上方「新建笔记」或「导入文本文档」，也可以在对话里让 AI 帮你整理保存。",
+                            color = colors.muted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             } else {
@@ -250,6 +260,7 @@ internal fun WorkspaceFilesScreen(
                             Spacer(Modifier.width(6.dp))
                             Box(
                                 modifier = Modifier
+                                    .semantics { contentDescription = "删除文件 ${file.path}" }
                                     .clip(CircleShape)
                                     .clickable { pendingDeletePath = file.path }
                                     .padding(6.dp),
@@ -264,6 +275,28 @@ internal fun WorkspaceFilesScreen(
         }
     }
 
+        // Floating toast overlay (zero layout shift!)
+        AnimatedVisibility(
+            visible = notice != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp, start = 20.dp, end = 20.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .shadow(6.dp, RoundedCornerShape(99.dp), ambientColor = Color(0x24000000))
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(colors.text)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(notice.orEmpty(), color = colors.background, fontSize = 12.5.sp)
+            }
+        }
+    }
+
     if (showNewNoteDialog) {
         AlertDialog(
             onDismissRequest = { showNewNoteDialog = false },
@@ -274,7 +307,7 @@ internal fun WorkspaceFilesScreen(
                     CompactTextInput(
                         value = newFileName,
                         onValueChange = { newFileName = it.take(48) },
-                        placeholder = "文件名，如 shopping-list.md",
+                        placeholder = "文件名，如 购物清单.md",
                         colors = colors,
                         bg = colors.surfaceAlt,
                     )
@@ -301,12 +334,7 @@ internal fun WorkspaceFilesScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val raw = newFileName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val fileName = when {
-                        raw.isEmpty() -> "note_${System.currentTimeMillis().toString().takeLast(6)}.md"
-                        raw.contains('.') -> raw
-                        else -> "$raw.md"
-                    }
+                    val fileName = PocketRunController.sanitizeWorkspaceFileName(newFileName, fallbackPrefix = "note")
                     val body = newFileBody.ifBlank { "# $fileName\n" }
                     showNewNoteDialog = false
                     scope.launch {

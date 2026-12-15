@@ -1,6 +1,10 @@
 package io.github.kkkhs.pocketrun.ui
 
 import android.app.Activity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -159,10 +165,14 @@ internal fun TasksScreen(
         }
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -234,19 +244,6 @@ internal fun TasksScreen(
                 modifier = Modifier.weight(1f),
                 onClick = { activeTab = MissionTab.SCHEDULES },
             )
-        }
-
-        if (toast != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 6.dp, bottom = 2.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(colors.text)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text(toast!!, color = colors.background, fontSize = 12.5.sp)
-            }
         }
 
         LazyColumn(
@@ -686,6 +683,28 @@ internal fun TasksScreen(
         }
     }
 
+        // Floating toast overlay (zero layout shift for cards and buttons)
+        AnimatedVisibility(
+            visible = toast != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp, start = 20.dp, end = 20.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .shadow(6.dp, RoundedCornerShape(99.dp), ambientColor = Color(0x24000000))
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(colors.text)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(toast.orEmpty(), color = colors.background, fontSize = 12.5.sp)
+            }
+        }
+    }
+
     pendingDeleteTask?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteTask = null },
@@ -854,11 +873,13 @@ private fun InboxFeedCard(
     val isUnread = item.status == InboxItemStatus.UNREAD
     val isDone = item.status == InboxItemStatus.DONE
     val timeLabel = remember(item.createdAtMillis) { AgentInboxCodec.formatRelativeTime(item.createdAtMillis) }
-    val kindLabel = when (item.kind) {
-        InboxItemKind.BRIEFING -> "定时简报"
-        InboxItemKind.RESEARCH -> if (item.sourceCount > 0) "联网调研 · ${item.sourceCount} 次检索" else "联网调研"
-        InboxItemKind.ARTIFACT -> "文件产出"
-        InboxItemKind.ALERT -> "执行提醒"
+    val isManualPin = item.kind == InboxItemKind.BRIEFING && item.taskId.isNullOrBlank()
+    val kindLabel = when {
+        isManualPin -> "收藏动态"
+        item.kind == InboxItemKind.BRIEFING -> "定时简报"
+        item.kind == InboxItemKind.RESEARCH -> if (item.sourceCount > 0) "联网调研 · ${item.sourceCount} 次检索" else "联网调研"
+        item.kind == InboxItemKind.ARTIFACT -> "文件产出"
+        else -> "执行提醒"
     }
 
     Column(
@@ -888,11 +909,12 @@ private fun InboxFeedCard(
                     .clip(CircleShape)
                     .background(if (item.kind == InboxItemKind.ALERT) colors.dangerSoft else colors.accentSoft),
             ) {
-                when (item.kind) {
-                    InboxItemKind.BRIEFING -> ClockIcon(colors.accent, 15.dp)
-                    InboxItemKind.RESEARCH -> GlobeIcon(colors.accent, 15.dp)
-                    InboxItemKind.ARTIFACT -> FolderIcon(colors.accent, 15.dp)
-                    InboxItemKind.ALERT -> ShieldIcon(colors.danger, 15.dp)
+                when {
+                    isManualPin -> SparkleIcon(colors.accent, 15.dp)
+                    item.kind == InboxItemKind.BRIEFING -> ClockIcon(colors.accent, 15.dp)
+                    item.kind == InboxItemKind.RESEARCH -> GlobeIcon(colors.accent, 15.dp)
+                    item.kind == InboxItemKind.ARTIFACT -> FolderIcon(colors.accent, 15.dp)
+                    else -> ShieldIcon(colors.danger, 15.dp)
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -1164,6 +1186,7 @@ private fun ScheduledTaskCard(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(32.dp)
+                    .semantics { contentDescription = "编辑定时任务" }
                     .clip(CircleShape)
                     .background(colors.surfaceAlt)
                     .clickable(onClick = onEdit),
@@ -1174,6 +1197,7 @@ private fun ScheduledTaskCard(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(32.dp)
+                    .semantics { contentDescription = "删除定时任务" }
                     .clip(CircleShape)
                     .background(colors.surfaceAlt)
                     .clickable(onClick = onDelete),
