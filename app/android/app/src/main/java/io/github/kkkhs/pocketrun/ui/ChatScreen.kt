@@ -103,6 +103,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kkkhs.pocketrun.ClipboardSuggestion
+import io.github.kkkhs.pocketrun.PocketRunAccessibilityService
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.VoiceInputSession
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
@@ -129,6 +130,7 @@ internal fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenWireless: () -> Unit,
+    onOpenLiveScreen: () -> Unit,
     onOpenVirtualDisplay: (Int) -> Unit,
     onOpenArtifact: (String) -> Unit,
     onOpenMemory: () -> Unit,
@@ -160,6 +162,8 @@ internal fun ChatScreen(
     val scheduledTasks by runtime.agent.scheduledTasks.collectAsState()
     val inboxItems by runtime.agent.inboxItems.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
+    val accessibilityState by runtime.agent.accessibilityState.collectAsState()
+    val liveScreenState by runtime.liveScreen.state.collectAsState()
     val developerMode by runtime.agent.developerMode.collectAsState()
     val speakingItemId by runtime.agent.speakingItemId.collectAsState()
     val enabledScheduledCount = remember(scheduledTasks) { scheduledTasks.count { it.enabled } }
@@ -653,6 +657,24 @@ internal fun ChatScreen(
                         onClick = {
                             scope.launch { drawerState.close() }
                             onOpenFiles()
+                        },
+                    )
+                    DrawerMenuItem(
+                        label = when {
+                            liveScreenState.active -> "实时看屏控机（运行中）"
+                            accessibilityState.connected -> "实时看屏控机（已就绪）"
+                            else -> "实时看屏控机（免配对）"
+                        },
+                        icon = {
+                            PhoneScreenIcon(
+                                if (liveScreenState.active || accessibilityState.connected) colors.accent else colors.textSecondary,
+                                16.dp,
+                            )
+                        },
+                        colors = colors,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenLiveScreen()
                         },
                     )
                     DrawerMenuItem(
@@ -1318,21 +1340,17 @@ internal fun ChatScreen(
                             )
                         }
 
-                        // Phone Twin live capability toggle
+                        // Realtime Live Screen (Accessibility zero-ADB) 1-tap pill
+                        val liveReady = liveScreenState.active || accessibilityState.connected
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
-                                .background(if (displayReady) colors.accentSoft else colors.surfaceAlt)
+                                .background(if (liveReady) colors.accentSoft else colors.surfaceAlt)
                                 .clickable {
                                     dismissKeyboard()
-                                    val id = readiness.displayId
-                                    if (displayReady && id != null && id > 0) {
-                                        onOpenVirtualDisplay(id)
-                                    } else {
-                                        onOpenWireless()
-                                    }
+                                    onOpenLiveScreen()
                                 }
                                 .padding(horizontal = 9.dp, vertical = 6.dp),
                         ) {
@@ -1340,14 +1358,57 @@ internal fun ChatScreen(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (displayReady) colors.online else colors.muted),
+                                    .background(
+                                        when {
+                                            liveScreenState.active -> colors.accent
+                                            accessibilityState.connected -> colors.online
+                                            else -> colors.muted
+                                        },
+                                    ),
                             )
                             Text(
-                                text = "分身",
-                                color = if (displayReady) colors.accent else colors.textSecondary,
+                                text = if (liveScreenState.active) "看屏中" else "看屏",
+                                color = if (liveReady) colors.accent else colors.textSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                             )
+                        }
+
+                        // Phone Twin live capability toggle (dedicated to Wireless ADB Virtual Display)
+                        val virtualDisplayId = readiness.displayId?.takeIf {
+                            it > 0 && it != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+                        }
+                        val virtualDisplayReady = displayReady && virtualDisplayId != null
+                        if (virtualDisplayReady || developerMode) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (virtualDisplayReady) colors.accentSoft else colors.surfaceAlt)
+                                    .clickable {
+                                        dismissKeyboard()
+                                        if (virtualDisplayReady && virtualDisplayId != null) {
+                                            onOpenVirtualDisplay(virtualDisplayId)
+                                        } else {
+                                            onOpenWireless()
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (virtualDisplayReady) colors.online else colors.muted),
+                                )
+                                Text(
+                                    text = "分身",
+                                    color = if (virtualDisplayReady) colors.accent else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
 
                         if (developerMode && approvalMode != ChatApprovalMode.ASK_SENSITIVE) {
@@ -1494,6 +1555,7 @@ internal fun ChatScreen(
             },
             onPickGallery = ::launchGalleryPick,
             onTakePhoto = ::launchCameraCapture,
+            onOpenLiveScreen = onOpenLiveScreen,
             onOpenFiles = onOpenFiles,
             onOpenTasks = onOpenTasks,
             onOpenMemory = onOpenMemory,
@@ -1940,8 +2002,10 @@ private fun LiveRuntimeBlock(
             }
         }
 
-        // Inline mini virtual-screen strip ONLY when this turn actually uses virtual display tools
-        if (turnUsesVirtualDisplay && isActiveTurn && displayId != null && displayId > 0) {
+        // Inline mini virtual-screen strip ONLY when this turn actually uses a Wireless-ADB virtual display
+        if (turnUsesVirtualDisplay && isActiveTurn && displayId != null && displayId > 0 &&
+            displayId != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+        ) {
             val previewBmp = remember(runtimeState.latestPreviewUri) {
                 runtimeState.latestPreviewUri?.let { uriStr ->
                     runCatching {
@@ -2212,11 +2276,11 @@ private fun friendlyToolLabel(tool: String): String = when (tool) {
     "linux.run_shell" -> "运行本机 Linux 命令"
     "app.list_apps" -> "查询已安装应用"
     "app.open" -> "打开目标应用"
-    "app.observe" -> "观察分身界面"
-    "app.tap" -> "点击分身界面"
-    "app.swipe" -> "滑动分身界面"
-    "app.input_text" -> "在分身输入文字"
-    "app.press_key" -> "按下分身按键"
+    "app.observe" -> "观察当前屏幕"
+    "app.tap" -> "点击屏幕"
+    "app.swipe" -> "滑动屏幕"
+    "app.input_text" -> "在应用输入文字"
+    "app.press_key" -> "触发系统按键"
     "web.search" -> "联网搜索最新信息"
     "web.fetch" -> "读取网页正文"
     "schedule.list" -> "查看定时任务"

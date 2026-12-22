@@ -110,6 +110,28 @@ internal object ImageAttachmentStore {
         }
     }
 
+    fun importFromBitmap(context: Context, source: Bitmap, maxEdge: Int = 1080): ChatImageAttachment {
+        val scaled = scaleDownIfNeeded(source, maxEdge)
+        val jpegBytes = try {
+            compressWithinBudget(scaled)
+        } finally {
+            if (scaled !== source) scaled.recycle()
+        }
+        val dir = File(context.filesDir, "chat_attachments").apply { mkdirs() }
+        val outFile = File(dir, "scr_${UUID.randomUUID().toString().replace("-", "").take(16)}.jpg")
+        FileOutputStream(outFile).use { it.write(jpegBytes) }
+        pruneOldAttachments(dir)
+        val finalBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, finalBounds)
+        return ChatImageAttachment(
+            localPath = outFile.canonicalPath,
+            width = finalBounds.outWidth.coerceAtLeast(1),
+            height = finalBounds.outHeight.coerceAtLeast(1),
+            bytes = jpegBytes.size,
+            base64Data = Base64.encodeToString(jpegBytes, Base64.NO_WRAP),
+        )
+    }
+
     fun loadFromLocalPath(localPath: String): ChatImageAttachment? = runCatching {
         val file = File(localPath)
         if (!file.exists() || !file.isFile || file.length() !in 1..HARD_MAX_BYTES) return null

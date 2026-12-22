@@ -34,7 +34,8 @@ internal object ModelToolSurface {
         "When the user asks to read, inspect, or summarize a saved file, ALWAYS call workspace_list_files or workspace_read_file first instead of guessing that a file does not exist. " +
         "When writing notes, plans, or checklists (such as today-todo.md), produce concrete, thoughtful, practical content tailored to the request rather than empty placeholders like '任务1/任务2'. " +
         "The built-in sandboxed shell environment auto-prepares on the first linux_run_shell call (supports plain HTTP with DNS, not HTTPS TLS); do not claim it is unavailable when linuxReady=false. " +
-        "To operate a third-party Android app (including checking weather, browsing, settings, or installing an app from the App Store): first verify displayReady=true in runtime status (if displayReady=false, tell the user concisely to tap the '分身' button below the input box to enable background app control). " +
+        "To operate a third-party Android app (including checking weather, browsing, settings, or installing an app from the App Store): first verify displayReady=true in runtime status. PocketRun supports two control engines: controlMode=accessibility (zero-ADB direct live screen control with visual pointer ripples) and controlMode=virtual_display (background phone twin). If displayReady=false, tell the user concisely to tap '看屏' to turn on Accessibility screen control (recommended, 1 tap) or tap '分身' for background app control. " +
+        "When liveScreenMode=true in runtime status, the user is actively watching their real phone screen with a floating caption bar and optional voice playback: use the provided live screenshot and liveUiElements directly, execute requested screen actions immediately with normalized 720x1280 coordinates, and keep your final reply short and natural (1-3 crisp spoken sentences, no heavy Markdown tables). " +
         "If app_observe shows PocketRun's own standby screen ('PocketRun 手机分身' / '后台独立空间已就绪'), no third-party app is open yet—call app_open(package_name=...) to launch the target app first instead of treating the standby screen as the target app. " +
         "To install a missing app via the App Store (e.g. '在应用商店安装QQ', '下载微信'), open the phone's App Store package directly (use appStore from runtime status or app_list_apps(query='应用商店')—do NOT only search app_list_apps for the missing app name and stop), then call app_observe, tap the search bar, call app_input_text with the app name, submit search, observe results, and tap Install. " +
         "Never confuse an unrelated installed app whose package name merely shares letters (for example, 腾讯视频 com.tencent.qqlive is NOT QQ). " +
@@ -245,12 +246,12 @@ internal object ModelToolSurface {
             PocketRunTool.WORKSPACE_READ_FILE.wireName -> if (mode == ModelMode.CHAT) setOf("path", "content", "bytes", "sha256") else emptySet()
             PocketRunTool.WORKSPACE_WRITE_FILE.wireName -> if (mode == ModelMode.CHAT) setOf("path", "bytes", "sha256", "status") else emptySet()
             PocketRunTool.APP_LIST_APPS.wireName -> if (mode == ModelMode.CHAT) setOf("count", "totalInstalled", "query", "apps", "appStore") else emptySet()
-            PocketRunTool.APP_OPEN.wireName -> if (mode == ModelMode.CHAT) setOf("displayId", "packageName", "launched", "sourceStatus") else emptySet()
-            PocketRunTool.APP_OBSERVE.wireName -> if (mode == ModelMode.CHAT) setOf("displayId", "uiTreeStatus", "topPackage", "nodeCount", "truncated", "uiElements") else emptySet()
+            PocketRunTool.APP_OPEN.wireName -> if (mode == ModelMode.CHAT) setOf("controlMode", "displayId", "packageName", "launched", "foregroundConfirmed", "observedPackage", "observationMs", "sourceStatus") else emptySet()
+            PocketRunTool.APP_OBSERVE.wireName -> if (mode == ModelMode.CHAT) setOf("controlMode", "displayId", "uiTreeStatus", "topPackage", "nodeCount", "truncated", "uiElements") else emptySet()
             PocketRunTool.APP_TAP.wireName,
             PocketRunTool.APP_SWIPE.wireName,
             PocketRunTool.APP_INPUT_TEXT.wireName,
-            PocketRunTool.APP_PRESS_KEY.wireName -> if (mode == ModelMode.CHAT) setOf("displayId", "action", "key", "sourceStatus") else emptySet()
+            PocketRunTool.APP_PRESS_KEY.wireName -> if (mode == ModelMode.CHAT) setOf("controlMode", "displayId", "action", "key", "sourceStatus") else emptySet()
             PocketRunTool.WEB_SEARCH.wireName -> if (mode == ModelMode.CHAT) setOf("query", "provider", "count", "results") else emptySet()
             PocketRunTool.WEB_FETCH.wireName -> if (mode == ModelMode.CHAT) setOf("url", "finalUrl", "statusCode", "title", "content", "truncated") else emptySet()
             PocketRunTool.SCHEDULE_LIST.wireName -> if (mode == ModelMode.CHAT) setOf("count", "tasks") else emptySet()

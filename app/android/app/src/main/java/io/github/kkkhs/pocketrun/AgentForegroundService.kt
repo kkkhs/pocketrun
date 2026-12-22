@@ -38,6 +38,25 @@ class AgentForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         when (intent?.action) {
+            ACTION_STOP_LIVE_SCREEN -> {
+                val app = application as? MainApplication
+                actionExecutor.execute {
+                    runCatching { app?.runtime?.liveScreen?.stopSession("已从通知栏停止实时看屏") }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_LIVE_SCREEN -> {
+                if (startedAtMillis <= 0L) startedAtMillis = System.currentTimeMillis()
+                val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "PocketRun 实时看屏进行中" }
+                val body = intent.getStringExtra(EXTRA_BODY).orEmpty().ifBlank { "悬浮窗运行中 · 点停止可随时退出" }
+                val withMic = intent.getBooleanExtra(EXTRA_WITH_MIC, false)
+                startForegroundCompat(
+                    buildLiveScreenNotification(title, body),
+                    withMicrophone = withMic,
+                )
+                PocketRunTileService.requestRefresh(this)
+                return START_NOT_STICKY
+            }
             ACTION_CANCEL_TURN -> {
                 val app = application as? MainApplication
                 actionExecutor.execute {
@@ -133,13 +152,38 @@ class AgentForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    private fun startForegroundCompat(notification: Notification, withMicrophone: Boolean = false) {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (withMicrophone && micGranted) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
         } else {
             0
         }
         ServiceCompat.startForeground(this, ONGOING_ID, notification, type)
+    }
+
+    private fun buildLiveScreenNotification(title: String, body: String): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ONGOING)
+            .setSmallIcon(R.drawable.ic_stat_pocketrun)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(openAppIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "停止看屏", serviceActionIntent(ACTION_STOP_LIVE_SCREEN, 315))
+        if (startedAtMillis > 0L) {
+            builder.setWhen(startedAtMillis).setUsesChronometer(true)
+        }
+        return builder.build()
     }
 
     private fun openAppIntent(conversationId: String? = null): PendingIntent {
@@ -281,6 +325,8 @@ class AgentForegroundService : Service() {
         private const val ACTION_APPROVE_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_APPROVE_TOOL"
         private const val ACTION_REJECT_TOOL = "io.github.kkkhs.pocketrun.action.AGENT_REJECT_TOOL"
         private const val ACTION_RUN_SCHEDULED_TASK = "io.github.kkkhs.pocketrun.action.RUN_SCHEDULED_TASK"
+        private const val ACTION_LIVE_SCREEN = "io.github.kkkhs.pocketrun.action.LIVE_SCREEN"
+        private const val ACTION_STOP_LIVE_SCREEN = "io.github.kkkhs.pocketrun.action.STOP_LIVE_SCREEN"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_BODY = "body"
         private const val EXTRA_STEPS = "steps"
@@ -289,6 +335,24 @@ class AgentForegroundService : Service() {
         private const val EXTRA_NOTIFY_DONE = "notify_done"
         private const val EXTRA_SCHEDULED_TASK_ID = "scheduled_task_id"
         private const val EXTRA_CONVERSATION_ID = "conversation_id"
+        private const val EXTRA_WITH_MIC = "with_mic"
+
+        fun startLiveScreen(
+            context: Context,
+            title: String,
+            body: String,
+            withMicrophone: Boolean = false,
+        ) {
+            runCatching {
+                val intent = Intent(context, AgentForegroundService::class.java).apply {
+                    action = ACTION_LIVE_SCREEN
+                    putExtra(EXTRA_TITLE, title)
+                    putExtra(EXTRA_BODY, body)
+                    putExtra(EXTRA_WITH_MIC, withMicrophone)
+                }
+                ContextCompat.startForegroundService(context, intent)
+            }
+        }
 
         fun runScheduledTask(context: Context, taskId: String) {
             runCatching {

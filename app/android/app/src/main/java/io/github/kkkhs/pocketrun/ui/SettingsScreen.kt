@@ -46,6 +46,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.kkkhs.pocketrun.AppControlMode
+import io.github.kkkhs.pocketrun.PocketRunAccessibilityService
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.ThemePreference
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
@@ -118,6 +120,7 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenWireless: () -> Unit,
+    onOpenLiveScreen: () -> Unit = {},
 ) {
     val colors = LocalPocketColors.current
     val scope = rememberCoroutineScope()
@@ -127,6 +130,12 @@ internal fun SettingsScreen(
     val themePref by runtime.agent.themePreference.collectAsState()
     val developerMode by runtime.agent.developerMode.collectAsState()
     val readiness by runtime.agent.readiness.collectAsState()
+    val a11yState by runtime.agent.accessibilityState.collectAsState()
+    val liveState by runtime.liveScreen.state.collectAsState()
+    val controlMode by runtime.agent.appControlMode.collectAsState()
+    val showCursor by runtime.agent.showCursorOverlay.collectAsState()
+    val showCaption by runtime.agent.showCaptionOverlay.collectAsState()
+    val liveTts by runtime.agent.liveVoicePlayback.collectAsState()
 
     var profileId by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf("") }
@@ -454,8 +463,126 @@ internal fun SettingsScreen(
                 }
             }
 
+            // Realtime Live Screen & Control Engine card
+            SettingsGroupCard(title = "实时看屏与手机操控", colors = colors) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenLiveScreen)
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("实时语音看屏控机（免无线调试）", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = when {
+                                liveState.active -> "运行中 · ${liveState.stageLabel}"
+                                a11yState.connected -> "无障碍手势已开启 · 点击立即启动悬浮看屏"
+                                else -> "开启系统无障碍即可看当前屏并配合操作指针执行"
+                            },
+                            color = if (liveState.active || a11yState.connected) colors.online else colors.muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    ChevronIcon(colors.muted, "right", 13.dp)
+                }
+                HorizontalDivider(color = colors.hairline, thickness = 0.7.dp)
+                Column(modifier = Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("手机操作方式", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceAlt)
+                            .padding(3.dp),
+                    ) {
+                        AppControlMode.entries.forEach { mode ->
+                            val selected = controlMode == mode
+                            val shortLabel = when (mode) {
+                                AppControlMode.AUTO -> "智能优先"
+                                AppControlMode.ACCESSIBILITY -> "无障碍直控"
+                                AppControlMode.VIRTUAL_DISPLAY -> "后台分身"
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) colors.surface else Color.Transparent)
+                                    .clickable { runtime.agent.setAppControlMode(mode) }
+                                    .padding(vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    color = if (selected) colors.text else colors.muted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                    Text(controlMode.description, color = colors.muted, fontSize = 12.sp)
+                }
+                HorizontalDivider(color = colors.hairline, thickness = 0.7.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runtime.agent.setShowCursorOverlay(!showCursor) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("操作指针动效", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("点击与滑动时在屏幕显示蓝色光圈和轨迹", color = colors.muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = showCursor,
+                        onCheckedChange = { runtime.agent.setShowCursorOverlay(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                    )
+                }
+                HorizontalDivider(color = colors.hairline, thickness = 0.7.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runtime.agent.setShowCaptionOverlay(!showCaption) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("悬浮字幕控制窗", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("零额外权限浮在应用上方，支持收起与一键停止", color = colors.muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = showCaption,
+                        onCheckedChange = { runtime.agent.setShowCaptionOverlay(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                    )
+                }
+                HorizontalDivider(color = colors.hairline, thickness = 0.7.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runtime.agent.setLiveVoicePlayback(!liveTts) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("控屏语音播报", color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("实时看屏回答完后自动用语音念出结论", color = colors.muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = liveTts,
+                        onCheckedChange = { runtime.agent.setLiveVoicePlayback(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                    )
+                }
+            }
+
             // Device & Engine capabilities card
             SettingsGroupCard(title = "本机能力与高级选项", colors = colors) {
+                val vdReady = readiness.displayReady &&
+                    readiness.displayId != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -464,10 +591,10 @@ internal fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("手机分身（后台操作 App）", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                        Text("手机分身（后台无线 ADB 虚拟屏）", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            if (readiness.displayReady) "已就绪 · 可后台操控第三方应用" else "按需开启：让 AI 替你操作手机上的其他 App",
-                            color = if (readiness.displayReady) colors.online else colors.muted,
+                            if (vdReady) "已就绪 · 可后台操控第三方应用不打扰主屏" else "进阶选项：让 AI 在后台独立虚拟屏操作其他 App",
+                            color = if (vdReady) colors.online else colors.muted,
                             fontSize = 12.sp,
                         )
                     }

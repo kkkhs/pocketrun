@@ -197,6 +197,24 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val _developerMode = MutableStateFlow(chatPrefs.getBoolean(KEY_DEVELOPER_MODE, false))
     val developerMode: StateFlow<Boolean> = _developerMode.asStateFlow()
 
+    val accessibilityState: StateFlow<AccessibilityServiceState> = PocketRunAccessibilityService.state
+
+    private val _appControlMode = MutableStateFlow(
+        AppControlMode.fromWire(chatPrefs.getString(KEY_APP_CONTROL_MODE, null)),
+    )
+    val appControlMode: StateFlow<AppControlMode> = _appControlMode.asStateFlow()
+
+    private val _showCursorOverlay = MutableStateFlow(chatPrefs.getBoolean(KEY_SHOW_CURSOR_OVERLAY, true))
+    val showCursorOverlay: StateFlow<Boolean> = _showCursorOverlay.asStateFlow()
+
+    private val _showCaptionOverlay = MutableStateFlow(chatPrefs.getBoolean(KEY_SHOW_CAPTION_OVERLAY, true))
+    val showCaptionOverlay: StateFlow<Boolean> = _showCaptionOverlay.asStateFlow()
+
+    private val _liveVoicePlayback = MutableStateFlow(chatPrefs.getBoolean(KEY_LIVE_VOICE_PLAYBACK, true))
+    val liveVoicePlayback: StateFlow<Boolean> = _liveVoicePlayback.asStateFlow()
+
+    @Volatile internal var isLiveScreenActive: Boolean = false
+
     private val _bootstrapped = MutableStateFlow(false)
     val bootstrapped: StateFlow<Boolean> = _bootstrapped.asStateFlow()
 
@@ -326,12 +344,29 @@ internal class PocketRunController(private val context: Context) : Closeable {
         return (if (targetId.isEmpty()) "saved" else "updated_oldest") to updated.notes.size
     }
 
+    suspend fun sendLiveScreenMessage(
+        conversationId: String?,
+        prompt: String,
+        liveObservation: String,
+        image: ChatImageAttachment? = null,
+    ): ChatRuntimeStatus = runSerialized {
+        sendChatMessageLocked(
+            requestedConversationId = conversationId,
+            prompt = prompt,
+            includeMemory = true,
+            activity = null,
+            image = image,
+            extraObservation = liveObservation,
+        )
+    }
+
     private fun sendChatMessageLocked(
         requestedConversationId: String?,
         prompt: String,
         includeMemory: Boolean,
         activity: Activity?,
         image: ChatImageAttachment? = null,
+        extraObservation: String = "",
     ): ChatRuntimeStatus {
         check(!disposed) { "对话模块已关闭。" }
         check(Build.VERSION.SDK_INT >= 26) { "需要 Android 8.0 及以上系统。" }
@@ -362,11 +397,19 @@ internal class PocketRunController(private val context: Context) : Closeable {
         val localClock = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", java.util.Locale.CHINA).format(java.util.Date())
         val timeZone = java.util.TimeZone.getDefault().id
         val enabledTasks = _scheduledTasks.value.count { it.enabled }
+        val activeEngine = when {
+            !ready.displayReady -> "none"
+            ready.displayId == PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID -> "accessibility"
+            else -> "virtual_display"
+        }
+        val fgApp = PocketRunAccessibilityService.state.value.foregroundPackage
+        val fgHint = if (fgApp.isNotBlank()) "; foregroundApp=$fgApp" else ""
+        val extraHint = if (extraObservation.isNotBlank()) "; $extraObservation" else ""
         val observation = "localDateTime=$localClock [$timeZone]; webSearchReady=true; scheduledTasksEnabled=$enabledTasks; " +
             "androidReady=true; workspaceReady=true; workspaceFiles=[$workspaceSummary]; " +
             "linuxReady=${ready.linuxReady} (autoPreparesOnFirstRun=true); " +
-            "displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}" +
-            "$appStoreHint; approvalMode=${chatEngine.approvalMode().wireName}"
+            "controlMode=$activeEngine; displayReady=${ready.displayReady}; displayId=${ready.displayId}; displayEpoch=${ready.displayEpoch}" +
+            "$appStoreHint$fgHint; approvalMode=${chatEngine.approvalMode().wireName}$extraHint"
         val source = ModelTransports.create(credential, ModelMode.CHAT)
         try {
             val status = chatEngine.send(requestedConversationId, prompt, source, observation, memorySelection, image)
@@ -581,6 +624,42 @@ internal class PocketRunController(private val context: Context) : Closeable {
     fun setDeveloperMode(enabled: Boolean) {
         chatPrefs.edit().putBoolean(KEY_DEVELOPER_MODE, enabled).apply()
         _developerMode.value = enabled
+    }
+
+    fun setAppControlMode(mode: AppControlMode) {
+        chatPrefs.edit().putString(KEY_APP_CONTROL_MODE, mode.wire).apply()
+        _appControlMode.value = mode
+        runCatching { worker.execute { if (!disposed) _readiness.value = adapter.readiness() } }
+    }
+
+    fun setShowCursorOverlay(enabled: Boolean) {
+        chatPrefs.edit().putBoolean(KEY_SHOW_CURSOR_OVERLAY, enabled).apply()
+        _showCursorOverlay.value = enabled
+    }
+
+    fun setShowCaptionOverlay(enabled: Boolean) {
+        chatPrefs.edit().putBoolean(KEY_SHOW_CAPTION_OVERLAY, enabled).apply()
+        _showCaptionOverlay.value = enabled
+    }
+
+    fun setLiveVoicePlayback(enabled: Boolean) {
+        chatPrefs.edit().putBoolean(KEY_LIVE_VOICE_PLAYBACK, enabled).apply()
+        _liveVoicePlayback.value = enabled
+    }
+
+    fun openAccessibilitySettings(): Boolean {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrElse {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
     }
 
     suspend fun saveModelProfile(
@@ -951,6 +1030,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
     }
 
     private fun onChatLifecycleChange(phase: ChatPhase, detail: String?, stepsCount: Int) {
+        if (isLiveScreenActive) return
         val isBackground = !MainActivity.isInForeground && !QuickPromptActivity.isInForeground
         val scheduled = activeScheduledRun
         val runningTitle = if (scheduled != null) "定时助手「${scheduled.title}」" else "PocketRun 正在运行"
@@ -1204,6 +1284,10 @@ internal class PocketRunController(private val context: Context) : Closeable {
         private const val KEY_LAST_SEEDED_TARGET = "last_seeded_target"
         private const val KEY_CHAT_APPROVAL_MODE = "chat_approval_mode"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_APP_CONTROL_MODE = "app_control_mode"
+        private const val KEY_SHOW_CURSOR_OVERLAY = "show_cursor_overlay"
+        private const val KEY_SHOW_CAPTION_OVERLAY = "show_caption_overlay"
+        private const val KEY_LIVE_VOICE_PLAYBACK = "live_voice_playback"
         private const val KEY_THEME_PREF = "theme_pref"
         private const val KEY_ASKED_NOTIFICATION_PERM = "asked_notification_perm"
         private const val REQ_CHAT_NOTIFICATIONS = 10043

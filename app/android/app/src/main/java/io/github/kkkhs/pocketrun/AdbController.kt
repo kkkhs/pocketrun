@@ -49,13 +49,24 @@ data class AdbDiscoveryUiSnapshot(
  * Pure-Kotlin wireless ADB, NSD discovery, privileged UID 2000 backend and virtual display controller.
  * Replaces the old React Native AdbModule bridge with direct coroutine + StateFlow access.
  */
-class AdbController(private val context: Context) : Closeable {
+class AdbController(
+    private val context: Context,
+    controlModeProvider: () -> AppControlMode = { AppControlMode.AUTO },
+    showCursorProvider: () -> Boolean = { true },
+) : Closeable {
     private val lock = Any()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-AdbWorker") }
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "PocketRun-AdbTimer") }
     val backend = PrivilegedBackendController(context)
     private val taskHostDisplayRegistration = TaskHostDisplayPortRegistry.install(
-        BinderTaskHostDisplayPort(backend, context.packageName),
+        CompositeTaskHostDisplayPort(
+            virtualPort = BinderTaskHostDisplayPort(backend, context.packageName),
+            accessibilityPort = AccessibilityTaskHostDisplayPort(
+                context = context,
+                showCursorProvider = showCursorProvider,
+            ),
+            modeProvider = controlModeProvider,
+        ),
     )
 
     private var active: Operation? = null

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -1387,6 +1388,7 @@ internal fun ComposerToolsSheet(
     onToggleMemory: (Boolean) -> Unit,
     onPickGallery: () -> Unit,
     onTakePhoto: () -> Unit,
+    onOpenLiveScreen: () -> Unit = {},
     onOpenFiles: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenMemory: () -> Unit,
@@ -1424,9 +1426,42 @@ internal fun ComposerToolsSheet(
 
             val scheduledTasks by runtime.agent.scheduledTasks.collectAsState()
             val inboxItems by runtime.agent.inboxItems.collectAsState()
+            val a11yState by runtime.agent.accessibilityState.collectAsState()
+            val liveState by runtime.liveScreen.state.collectAsState()
             val enabledScheduled = scheduledTasks.count { it.enabled }
             val unreadInbox = inboxItems.count { it.status == io.github.kkkhs.pocketrun.taskhost.InboxItemStatus.UNREAD }
             val pendingInbox = inboxItems.count { it.status != io.github.kkkhs.pocketrun.taskhost.InboxItemStatus.DONE }
+
+            // Hero Realtime Live Screen entry (zero-ADB accessibility screen control)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.accentSoft)
+                    .border(1.dp, colors.accent.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        onDismiss()
+                        onOpenLiveScreen()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                PhoneScreenIcon(colors.accent, 20.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("实时语音看屏控机", color = colors.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = when {
+                            liveState.active -> "运行中 · ${liveState.stageLabel}"
+                            a11yState.connected -> "无障碍已就绪 · 边聊边看当前屏自动操作"
+                            else -> "免无线调试 · 悬浮字幕窗 + 蓝色操作指针"
+                        },
+                        color = if (liveState.active || a11yState.connected) colors.accent else colors.textSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                ChevronIcon(colors.accent, "right", 13.dp)
+            }
 
             // Visual multimodal quick actions (Gallery & Camera)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

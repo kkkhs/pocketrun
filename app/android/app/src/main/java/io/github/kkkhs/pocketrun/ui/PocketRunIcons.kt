@@ -682,3 +682,34 @@ fun SpeakerIcon(color: Color, size: Dp = 14.dp, modifier: Modifier = Modifier) {
         )
     }
 }
+
+@Composable
+fun PhoneScreenIcon(color: Color, size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.1f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.22f, h * 0.1f),
+            size = Size(w * 0.56f, h * 0.8f),
+            cornerRadius = CornerRadius(w * 0.13f),
+            style = Stroke(sw),
+        )
+        // Touch ripple dot inside phone screen
+        drawCircle(color = color, radius = w * 0.08f, center = Offset(w * 0.5f, h * 0.45f))
+        drawCircle(
+            color = color.copy(alpha = 0.45f),
+            radius = w * 0.16f,
+            center = Offset(w * 0.5f, h * 0.45f),
+            style = Stroke(sw * 0.75f),
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.42f, h * 0.77f),
+            end = Offset(w * 0.58f, h * 0.77f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+    }
+}

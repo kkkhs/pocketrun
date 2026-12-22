@@ -44,17 +44,21 @@ class PocketRunTileService : TileService() {
         val runtime = app?.runtime
         val chat = runtime?.agent?.chatRuntime?.value
         val displayReady = runtime?.agent?.readiness?.value?.displayReady == true
+        val liveActive = runtime?.liveScreen?.state?.value?.active == true
+        val a11yReady = runtime?.agent?.accessibilityState?.value?.connected == true
 
         val isRunning = chat?.phase in setOf(ChatPhase.STREAMING, ChatPhase.TOOL_EXECUTING, ChatPhase.WAITING_APPROVAL)
         tile.label = "PocketRun"
         tile.state = when {
-            isRunning || displayReady -> Tile.STATE_ACTIVE
+            liveActive || isRunning || displayReady || a11yReady -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when {
+                liveActive -> "实时看屏中"
                 chat?.phase == ChatPhase.WAITING_APPROVAL -> "等待确认"
                 isRunning -> "运行中 · 第 ${(chat?.activeTools?.size ?: 0) + 1} 步"
+                a11yReady -> "看屏已就绪"
                 displayReady -> "分身已就绪"
                 else -> "快捷唤醒"
             }

@@ -83,24 +83,37 @@ internal class BinderTaskHostDisplayPort(
         check(backend.launchAppOnDisplay(expected.displayId, packageName, expected.displayEpoch)) {
             "Failed to launch $packageName on virtual display ${expected.displayId}."
         }
-        // Wait briefly for cold-starting OEM apps to draw their first layout on the virtual display.
-        Thread.sleep(500)
-        for (attempt in 0 until 2) {
+        // Wait briefly for cold-starting OEM apps to draw their first layout and confirm target foreground package.
+        val startedAt = System.currentTimeMillis()
+        var foregroundConfirmed = false
+        var observedPackage = ""
+        Thread.sleep(450)
+        for (attempt in 0 until 4) {
             val probe = runCatching { backend.dumpTypedUiTree(expected.displayId, expected.displayEpoch) }.getOrNull()
-            val ready = probe != null && probe.status == UiTreeCodec.Status.Available &&
-                UiTreeSummaryFormatter.format(probe).elementCount > 0
-            if (ready) break
-            Thread.sleep(450)
+            if (probe != null && probe.status == UiTreeCodec.Status.Available) {
+                val summary = UiTreeSummaryFormatter.format(probe)
+                if (summary.topPackage.isNotBlank()) observedPackage = summary.topPackage
+                if (summary.topPackage == packageName && summary.elementCount > 0) {
+                    foregroundConfirmed = true
+                    break
+                }
+            }
+            Thread.sleep(400)
         }
+        val observationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
         val preview = runCatching { backend.captureTaskHostScreenshot(expected.displayId, expected.displayEpoch) }.getOrNull()
         val fields = linkedMapOf(
             "source" to "app-owned-typed-binder",
+            "controlMode" to "virtual_display",
             "displayId" to expected.displayId.toString(),
             "displayEpoch" to expected.displayEpoch.toString(),
             "packageName" to packageName,
             "action" to "app_open",
             "launched" to "true",
-            "sourceStatus" to "accepted",
+            "foregroundConfirmed" to foregroundConfirmed.toString(),
+            "observedPackage" to observedPackage,
+            "observationMs" to observationMs.toString(),
+            "sourceStatus" to if (foregroundConfirmed) "foreground_confirmed" else "accepted",
         )
         if (preview != null) fields["screenshotUri"] = preview.uri
         return ToolResult(fields)
