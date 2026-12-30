@@ -64,7 +64,7 @@ class AgentForegroundService : Service() {
             ACTION_CANCEL_TURN -> {
                 val app = application as? MainApplication
                 serviceScope.launch {
-                    runCatching { app?.container?.agent?.cancelChatTurn() }
+                    runCatching { app?.container?.chatCoordinator?.cancelChatTurn() }
                 }
                 return START_NOT_STICKY
             }
@@ -75,7 +75,7 @@ class AgentForegroundService : Service() {
                 if (nonce.isNotBlank()) {
                     val app = application as? MainApplication
                     serviceScope.launch {
-                        runCatching { app?.container?.agent?.decideApproval(nonce, approve) }
+                        runCatching { app?.container?.chatCoordinator?.decideApproval(nonce, approve) }
                     }
                 }
                 return START_NOT_STICKY
@@ -94,7 +94,7 @@ class AgentForegroundService : Service() {
                 val app = application as? MainApplication
                 serviceScope.launch {
                     runCatching {
-                        app?.container?.agent?.runDueScheduledTasks(taskId.ifBlank { null })
+                        app?.container?.scheduledTaskRunner?.runDueScheduledTasks(taskId.ifBlank { null })
                     }.onFailure {
                         stop(applicationContext, notifyDone = false)
                     }

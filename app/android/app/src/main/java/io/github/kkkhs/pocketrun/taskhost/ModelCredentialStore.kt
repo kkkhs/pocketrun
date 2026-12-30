@@ -14,7 +14,11 @@ internal data class ModelProfileSummary(
 )
 
 /** App-private, no-backup encrypted configuration supporting multiple saved profiles. No JS read API ever returns apiKey. */
-internal class ModelCredentialStore(context: Context, private val alias: String = ALIAS) {
+internal class ModelCredentialStore(
+    context: Context,
+    private val alias: String = ALIAS,
+    private val debugBuild: Boolean = false,
+) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "model-config.bin"))
     private val lock = Any()
 
@@ -144,7 +148,12 @@ internal class ModelCredentialStore(context: Context, private val alias: String 
                     for (i in 0 until profilesArr.length()) {
                         val obj = profilesArr.getJSONObject(i)
                         val protocol = ModelProtocol.fromWireName(obj.optString("protocol", "openai"))
-                        val settings = ModelSettings(obj.getString("endpoint"), obj.getString("model"), protocol)
+                        val settings = ModelSettings(
+                            endpoint = obj.getString("endpoint"),
+                            model = obj.getString("model"),
+                            protocol = protocol,
+                            debugBuild = debugBuild,
+                        )
                         val key = obj.getString("apiKey")
                         ModelSettings.validateCredential(key)
                         val id = sanitizeId(obj.optString("id")).ifEmpty { deriveProfileId(settings) }
@@ -157,7 +166,12 @@ internal class ModelCredentialStore(context: Context, private val alias: String 
                 }
                 // Legacy single-profile schema upgrade on read.
                 val protocol = ModelProtocol.fromWireName(root.optString("protocol", "anthropic"))
-                val settings = ModelSettings(root.getString("endpoint"), root.getString("model"), protocol)
+                val settings = ModelSettings(
+                    endpoint = root.getString("endpoint"),
+                    model = root.getString("model"),
+                    protocol = protocol,
+                    debugBuild = debugBuild,
+                )
                 val credential = root.getString("apiKey")
                 ModelSettings.validateCredential(credential)
                 val id = deriveProfileId(settings)

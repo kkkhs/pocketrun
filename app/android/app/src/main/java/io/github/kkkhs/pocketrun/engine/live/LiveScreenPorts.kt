@@ -9,10 +9,10 @@ import androidx.core.content.ContextCompat
 import io.github.kkkhs.pocketrun.AgentForegroundService
 import io.github.kkkhs.pocketrun.CaptionOverlayCallbacks
 import io.github.kkkhs.pocketrun.CaptionOverlayState
-import io.github.kkkhs.pocketrun.PocketRunController
 import io.github.kkkhs.pocketrun.UiTreeSummaryFormatter
 import io.github.kkkhs.pocketrun.VoiceInputSession
 import io.github.kkkhs.pocketrun.VoiceReadAloudController
+import io.github.kkkhs.pocketrun.domain.chat.ChatSessionCoordinator
 import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
@@ -128,18 +128,18 @@ internal class BridgeLiveOverlayPort(
     }
 }
 
-internal class ControllerLiveChatTurnPort(
-    private val agent: PocketRunController,
+internal class CoordinatorLiveChatTurnPort(
+    private val chatCoordinator: ChatSessionCoordinator,
 ) : LiveChatTurnPort {
     override val chatRuntime: StateFlow<ChatRuntimeStatus>
-        get() = agent.chatRuntime
+        get() = chatCoordinator.chatRuntime
 
     override suspend fun sendLiveTurn(
         conversationId: String?,
         prompt: String,
         liveObservation: String,
         image: ChatImageAttachment?,
-    ): ChatRuntimeStatus = agent.sendLiveScreenMessage(
+    ): ChatRuntimeStatus = chatCoordinator.sendLiveScreenMessage(
         conversationId = conversationId,
         prompt = prompt,
         liveObservation = liveObservation,
@@ -147,10 +147,10 @@ internal class ControllerLiveChatTurnPort(
     )
 
     override suspend fun decideApproval(nonce: String, approved: Boolean): Boolean =
-        agent.decideApproval(nonce, approved)
+        chatCoordinator.decideApproval(nonce, approved)
 
     override suspend fun cancelTurn() {
-        agent.cancelChatTurn()
+        chatCoordinator.cancelChatTurn()
     }
 }
 

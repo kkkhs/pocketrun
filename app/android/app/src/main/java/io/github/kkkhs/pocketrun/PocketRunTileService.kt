@@ -42,8 +42,8 @@ class PocketRunTileService : TileService() {
         val tile = qsTile ?: return
         val app = application as? MainApplication
         val container = app?.container
-        val chat = container?.agent?.chatRuntime?.value
-        val displayReady = container?.agent?.readiness?.value?.displayReady == true
+        val chat = container?.chatCoordinator?.chatRuntime?.value
+        val displayReady = container?.readinessRepository?.readiness?.value?.displayReady == true
         val liveActive = container?.liveScreen?.state?.value?.active == true
         val a11yReady = container?.accessibilityBridge?.state?.value?.connected == true
 

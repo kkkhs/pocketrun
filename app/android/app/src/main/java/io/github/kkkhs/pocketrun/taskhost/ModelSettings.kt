@@ -1,6 +1,5 @@
 package io.github.kkkhs.pocketrun.taskhost
 
-import io.github.kkkhs.pocketrun.BuildConfig
 import java.net.URI
 
 enum class ModelProtocol(val wireName: String) {
@@ -16,21 +15,51 @@ enum class ModelProtocol(val wireName: String) {
     }
 }
 
-data class ModelSettings(
+class ModelSettings(
     val endpoint: String,
     val model: String,
     val protocol: ModelProtocol = ModelProtocol.ANTHROPIC,
+    debugBuild: Boolean = false,
 ) {
     init {
         require(endpoint.length in 1..512) { "Invalid model endpoint." }
         val uri = URI(endpoint)
-        require(allowsProtocol(uri, BuildConfig.DEBUG) && uri.host != null && uri.rawUserInfo == null &&
+        require(allowsProtocol(uri, debugBuild) && uri.host != null && uri.rawUserInfo == null &&
             uri.rawQuery == null && uri.rawFragment == null && uri.port in -1..65535 &&
             uri.normalize() == uri && !endpoint.contains('\\')) {
             "Use HTTPS, or the fixed loopback gateway in a debug build; credentials, query and fragment are forbidden."
         }
         require(model.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}"))) { "Invalid model identifier." }
     }
+
+    fun copy(
+        endpoint: String = this.endpoint,
+        model: String = this.model,
+        protocol: ModelProtocol = this.protocol,
+        debugBuild: Boolean = false,
+    ): ModelSettings = ModelSettings(endpoint, model, protocol, debugBuild)
+
+    operator fun component1(): String = endpoint
+    operator fun component2(): String = model
+    operator fun component3(): ModelProtocol = protocol
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (
+            other is ModelSettings &&
+                endpoint == other.endpoint &&
+                model == other.model &&
+                protocol == other.protocol
+            )
+
+    override fun hashCode(): Int {
+        var result = endpoint.hashCode()
+        result = 31 * result + model.hashCode()
+        result = 31 * result + protocol.hashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "ModelSettings(endpoint=$endpoint, model=$model, protocol=$protocol)"
 
     companion object {
         val DEFAULT = ModelSettings("https://api.anthropic.com", "claude-opus-5-5", ModelProtocol.ANTHROPIC)

@@ -1,6 +1,5 @@
 package io.github.kkkhs.pocketrun.taskhost
 
-import io.github.kkkhs.pocketrun.BuildConfig
 import java.net.URI
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,16 +9,35 @@ class ModelSettingsTest {
         val local = URI("http://127.0.0.1:8790")
         assertTrue(ModelSettings.allowsProtocol(local, true))
         assertFalse(ModelSettings.allowsProtocol(local, false))
-        if (BuildConfig.DEBUG) assertEquals(local.toString(), ModelSettings(local.toString(), "demo-model").endpoint)
-        else assertThrows(IllegalArgumentException::class.java) { ModelSettings(local.toString(), "demo-model") }
+        assertEquals(
+            local.toString(),
+            ModelSettings(local.toString(), "demo-model", debugBuild = true).endpoint,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelSettings(local.toString(), "demo-model", debugBuild = false)
+        }
+        // Default debugBuild is false (release-safe by default).
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelSettings(local.toString(), "demo-model")
+        }
+        // HTTPS value equality does not depend on debugBuild flag.
+        assertEquals(
+            ModelSettings("https://api.anthropic.com", "claude-opus-5-5", ModelProtocol.ANTHROPIC, debugBuild = true),
+            ModelSettings.DEFAULT,
+        )
         assertTrue(ModelSettings.allowsProtocol(URI("https://api.anthropic.com"), false))
         listOf("http://localhost:8790", "http://127.0.0.1:8791", "http://example.com:8790",
             "http://127.0.0.1:8790/v1", "http://127.0.0.1.evil.example:8790").forEach {
             assertFalse(ModelSettings.allowsProtocol(URI(it), true))
+            assertThrows(IllegalArgumentException::class.java) {
+                ModelSettings(it, "demo-model", debugBuild = true)
+            }
         }
         listOf("http://user:secret@127.0.0.1:8790", "http://127.0.0.1:8790?key=demo",
             "http://127.0.0.1:8790#secret").forEach {
-            assertThrows(IllegalArgumentException::class.java) { ModelSettings(it, "demo-model") }
+            assertThrows(IllegalArgumentException::class.java) {
+                ModelSettings(it, "demo-model", debugBuild = true)
+            }
         }
     }
 
