@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,8 +16,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.QuickPromptActivity
+import io.github.kkkhs.pocketrun.di.PocketRunViewModelFactory
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactSheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsSheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsUiState
+import io.github.kkkhs.pocketrun.ui.feature.sheets.MemorySheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherSheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherUiState
+import io.github.kkkhs.pocketrun.ui.feature.sheets.VirtualDisplaySheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupSheet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -39,14 +48,21 @@ internal fun PocketRunApp(
     openConversationRequest: StateFlow<String?> = MutableStateFlow(null),
     onConversationRequestConsumed: () -> Unit = {},
 ) {
-    val themePref by runtime.agent.themePreference.collectAsState()
-    val bootstrapped by runtime.agent.bootstrapped.collectAsState()
-    val modelConfig by runtime.agent.modelConfig.collectAsState()
-    val chatRuntime by runtime.agent.chatRuntime.collectAsState()
-    val readiness by runtime.agent.readiness.collectAsState()
-    val twinTriggerCount by openPhoneTwinTrigger.collectAsState()
-    val tasksTriggerCount by openTasksTrigger.collectAsState()
-    val requestedConversationId by openConversationRequest.collectAsState()
+    val container = runtime.container
+    val viewModelFactory = remember(container) { PocketRunViewModelFactory(container) }
+
+    val themePref by container.preferences.themePreference.collectAsStateWithLifecycle()
+    val bootstrapped by container.chatCoordinator.bootstrapped.collectAsStateWithLifecycle()
+    val modelConfig by container.modelRepository.modelConfig.collectAsStateWithLifecycle()
+    val modelProfiles by container.modelRepository.modelProfiles.collectAsStateWithLifecycle()
+    val developerMode by container.preferences.developerMode.collectAsStateWithLifecycle()
+    val chatRuntime by container.chatCoordinator.chatRuntime.collectAsStateWithLifecycle()
+    val readiness by container.readinessRepository.readiness.collectAsStateWithLifecycle()
+    val adbStatus by container.adb.status.collectAsStateWithLifecycle()
+    val backendInfo by container.adb.backendInfo.collectAsStateWithLifecycle()
+    val twinTriggerCount by openPhoneTwinTrigger.collectAsStateWithLifecycle()
+    val tasksTriggerCount by openTasksTrigger.collectAsStateWithLifecycle()
+    val requestedConversationId by openConversationRequest.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var route by remember { mutableStateOf(AppRoute.CHAT) }
@@ -59,10 +75,13 @@ internal fun PocketRunApp(
     var activeArtifactPath by remember { mutableStateOf<String?>(null) }
     var showMemorySheet by remember { mutableStateOf(false) }
     var showModelSwitcher by remember { mutableStateOf(false) }
+    var switchingModelProfile by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var preparingLinux by remember { mutableStateOf(false) }
+    var diagnosticsNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        runtime.agent.bootstrap()
+        container.chatCoordinator.bootstrap()
     }
 
     LaunchedEffect(twinTriggerCount, bootstrapped) {
@@ -89,7 +108,7 @@ internal fun PocketRunApp(
         val convId = requestedConversationId
         if (bootstrapped && !convId.isNullOrBlank()) {
             route = AppRoute.CHAT
-            runCatching { runtime.agent.selectConversation(convId) }
+            runCatching { container.chatCoordinator.selectConversation(convId) }
             onConversationRequestConsumed()
         }
     }
@@ -112,6 +131,7 @@ internal fun PocketRunApp(
             !modelConfig.hasCredential && !dismissedOnboarding -> {
                 OnboardingScreen(
                     runtime = runtime,
+                    viewModelFactory = viewModelFactory,
                     activity = activity,
                     onFinished = { dismissedOnboarding = true },
                 )
@@ -123,7 +143,7 @@ internal fun PocketRunApp(
                     onBack = { route = AppRoute.CHAT },
                     onOpenConversation = { convId ->
                         scope.launch {
-                            runCatching { runtime.agent.selectConversation(convId) }
+                            runCatching { container.chatCoordinator.selectConversation(convId) }
                             route = AppRoute.CHAT
                         }
                     },
@@ -178,7 +198,7 @@ internal fun PocketRunApp(
 
         if (showWirelessSheet) {
             WirelessSetupSheet(
-                runtime = runtime,
+                viewModelFactory = viewModelFactory,
                 activity = activity,
                 onDismiss = { showWirelessSheet = false },
                 onReady = { showWirelessSheet = false },
@@ -195,11 +215,11 @@ internal fun PocketRunApp(
 
         activeVirtualDisplayId?.let { displayId ->
             VirtualDisplaySheet(
-                runtime = runtime,
+                viewModelFactory = viewModelFactory,
                 displayId = displayId,
                 agentActive = chatRuntime.phase.name in setOf("STREAMING", "TOOL_EXECUTING", "WAITING_APPROVAL"),
                 onStopAgent = {
-                    scope.launch { runCatching { runtime.agent.cancelChatTurn() } }
+                    scope.launch { runCatching { container.chatCoordinator.cancelChatTurn() } }
                 },
                 onDismiss = { activeVirtualDisplayId = null },
                 onReleased = { activeVirtualDisplayId = null },
@@ -208,7 +228,7 @@ internal fun PocketRunApp(
 
         activeArtifactPath?.let { path ->
             ArtifactSheet(
-                runtime = runtime,
+                viewModelFactory = viewModelFactory,
                 filePath = path,
                 onDismiss = { activeArtifactPath = null },
                 onCopied = {},
@@ -217,14 +237,26 @@ internal fun PocketRunApp(
 
         if (showMemorySheet) {
             MemorySheet(
-                runtime = runtime,
+                viewModelFactory = viewModelFactory,
                 onDismiss = { showMemorySheet = false },
             )
         }
 
         if (showModelSwitcher) {
             ModelQuickSwitcherSheet(
-                runtime = runtime,
+                state = ModelQuickSwitcherUiState(
+                    profiles = modelProfiles,
+                    developerMode = developerMode,
+                    switching = switchingModelProfile,
+                ),
+                onSelectProfile = { profileId ->
+                    scope.launch {
+                        switchingModelProfile = true
+                        runCatching { container.modelRepository.activateProfile(profileId) }
+                        switchingModelProfile = false
+                        showModelSwitcher = false
+                    }
+                },
                 onDismiss = { showModelSwitcher = false },
                 onOpenSettings = { route = AppRoute.SETTINGS },
             )
@@ -232,8 +264,42 @@ internal fun PocketRunApp(
 
         if (showDiagnostics) {
             DiagnosticsSheet(
-                runtime = runtime,
-                onDismiss = { showDiagnostics = false },
+                state = DiagnosticsUiState(
+                    adbConnected = adbStatus.connected,
+                    adbUid = adbStatus.uid,
+                    backendRunning = backendInfo.running,
+                    backendPid = backendInfo.pid,
+                    backendUid = backendInfo.uid,
+                    virtualDisplayReady = readiness.virtualDisplayReady,
+                    virtualDisplayId = readiness.virtualDisplayId,
+                    accessibilityReady = readiness.accessibilityReady,
+                    activeEngineWireName = readiness.activeEngine.wireName,
+                    linuxReady = readiness.linuxReady,
+                    rootfsGeneration = readiness.rootfsGeneration,
+                    preparingLinux = preparingLinux,
+                    note = diagnosticsNote,
+                ),
+                onPrepareLinux = {
+                    scope.launch {
+                        preparingLinux = true
+                        diagnosticsNote = null
+                        runCatching { container.readinessRepository.prepareLinuxEnvironment() }
+                            .onSuccess { diagnosticsNote = "Linux 沙箱已就绪。" }
+                            .onFailure { diagnosticsNote = it.message ?: "当前设备或系统版本不支持内置 Linux 沙箱。" }
+                        preparingLinux = false
+                    }
+                },
+                onRefreshStatus = {
+                    scope.launch {
+                        container.readinessRepository.refresh()
+                        container.adb.getBackendStatus()
+                        diagnosticsNote = "状态已刷新。"
+                    }
+                },
+                onDismiss = {
+                    diagnosticsNote = null
+                    showDiagnostics = false
+                },
             )
         }
     }

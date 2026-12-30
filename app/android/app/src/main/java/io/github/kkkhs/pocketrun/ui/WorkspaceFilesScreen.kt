@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.PocketRunController
 import io.github.kkkhs.pocketrun.PocketRunRuntime
+import io.github.kkkhs.pocketrun.ui.components.CompactTextInput
+import io.github.kkkhs.pocketrun.ui.components.formatByteSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 

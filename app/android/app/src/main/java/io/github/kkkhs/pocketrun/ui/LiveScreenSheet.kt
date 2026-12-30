@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.kkkhs.pocketrun.PocketRunRuntime
+import io.github.kkkhs.pocketrun.ui.components.PillButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -60,16 +60,16 @@ import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.ui.ArrowUpIcon
-import io.github.kkkhs.pocketrun.ui.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.CloseIcon
 import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.PillButton
 import io.github.kkkhs.pocketrun.ui.PocketRunBrandMark
 import io.github.kkkhs.pocketrun.ui.PocketRunTheme
-import io.github.kkkhs.pocketrun.ui.ShieldIcon
 import io.github.kkkhs.pocketrun.ui.StopSquareIcon
 import io.github.kkkhs.pocketrun.ui.StreamingMarkdownView
-import io.github.kkkhs.pocketrun.ui.formatByteSize
+import io.github.kkkhs.pocketrun.ui.components.ApprovalCard
+import io.github.kkkhs.pocketrun.ui.components.ApprovalCardStyle
+import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
+import io.github.kkkhs.pocketrun.ui.components.formatByteSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -270,36 +270,17 @@ private fun QuickPromptOverlay(
 
                         val pending = chatRuntime.pendingApproval
                         if (chatRuntime.phase == ChatPhase.WAITING_APPROVAL && pending != null) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceAlt)
-                                    .padding(12.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ShieldIcon(colors.accent, 14.dp)
-                                    Text("确认执行：${pending.tool}", color = colors.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                Text(pending.argumentsSummary.ifBlank { pending.target }, color = colors.muted, fontSize = 12.5.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PillButton(
-                                        label = "拒绝",
-                                        bg = colors.surface,
-                                        fg = colors.text,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { scope.launch { runCatching { runtime.agent.decideApproval(pending.requestNonce, false) } } },
-                                    )
-                                    PillButton(
-                                        label = "允许",
-                                        bg = colors.accent,
-                                        fg = Color.White,
-                                        modifier = Modifier.weight(1.2f),
-                                        onClick = { scope.launch { runCatching { runtime.agent.decideApproval(pending.requestNonce, true) } } },
-                                    )
-                                }
-                            }
+                            ApprovalCard(
+                                approval = pending,
+                                colors = colors,
+                                style = ApprovalCardStyle.COMPACT,
+                                onReject = { nonce ->
+                                    scope.launch { runCatching { runtime.agent.decideApproval(nonce, false) } }
+                                },
+                                onApprove = { nonce ->
+                                    scope.launch { runCatching { runtime.agent.decideApproval(nonce, true) } }
+                                },
+                            )
                         }
 
                         if (chatRuntime.streamingText.isNotEmpty()) {

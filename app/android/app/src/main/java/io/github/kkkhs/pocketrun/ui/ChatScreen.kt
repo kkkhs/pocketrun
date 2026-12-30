@@ -114,6 +114,12 @@ import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
 import io.github.kkkhs.pocketrun.taskhost.DisplayEngineKind
 import io.github.kkkhs.pocketrun.taskhost.ChatToolTrace
 import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
+import io.github.kkkhs.pocketrun.ui.components.ApprovalCard
+import io.github.kkkhs.pocketrun.ui.components.ApprovalCardStyle
+import io.github.kkkhs.pocketrun.ui.components.PillButton
+import io.github.kkkhs.pocketrun.ui.components.formatByteSize
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ComposerToolsSheet
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ComposerToolsUiState
 import java.io.File
 import java.util.Calendar
 import kotlin.math.abs
@@ -1545,12 +1551,23 @@ internal fun ChatScreen(
 
     if (showToolsSheet) {
         ComposerToolsSheet(
-            runtime = runtime,
-            includeMemory = includeMemory,
+            state = ComposerToolsUiState(
+                includeMemory = includeMemory,
+                workspaceFileCount = workspaceFiles.size,
+                memoryNoteCount = memory.notes.size,
+                approvalMode = approvalMode,
+                enabledScheduledCount = enabledScheduledCount,
+                unreadInboxCount = unreadInboxCount,
+                pendingInboxCount = pendingInboxCount,
+                accessibilityConnected = accessibilityState.connected,
+                liveScreenActive = liveScreenState.active,
+                liveScreenStageLabel = liveScreenState.stageLabel,
+            ),
             onToggleMemory = { enabled ->
                 includeMemory = enabled
                 toastMessage = if (enabled) "已开启：对话将附带个人偏好记忆" else "已关闭偏好记忆附带"
             },
+            onSelectApprovalMode = { mode -> runtime.agent.setApprovalMode(mode) },
             onPickGallery = ::launchGalleryPick,
             onTakePhoto = ::launchCameraCapture,
             onOpenLiveScreen = onOpenLiveScreen,
@@ -2045,43 +2062,14 @@ private fun LiveRuntimeBlock(
         // Floating borderless approval card
         val pending = runtimeState.pendingApproval
         if (runtimeState.phase == ChatPhase.WAITING_APPROVAL && pending != null) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(8.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x1A000000))
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.cardElevated)
-                    .border(1.dp, colors.border, RoundedCornerShape(18.dp))
-                    .padding(16.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShieldIcon(colors.accent, 16.dp)
-                    Text("需要你确认此操作", color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Text(
-                    text = "${friendlyToolLabel(pending.tool)} · ${pending.argumentsSummary.ifBlank { pending.target }}",
-                    color = colors.textSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton(
-                        label = "拒绝",
-                        bg = colors.surfaceAlt,
-                        fg = colors.text,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onReject(pending.requestNonce) },
-                    )
-                    PillButton(
-                        label = "允许执行",
-                        bg = colors.accentSoft,
-                        fg = colors.accent,
-                        modifier = Modifier.weight(1.3f),
-                        onClick = { onApprove(pending.requestNonce) },
-                    )
-                }
-            }
+            ApprovalCard(
+                approval = pending,
+                colors = colors,
+                style = ApprovalCardStyle.STANDARD,
+                detailText = "${friendlyToolLabel(pending.tool)} · ${pending.argumentsSummary.ifBlank { pending.target }}",
+                onReject = onReject,
+                onApprove = onApprove,
+            )
         }
 
         // Smooth native 60/120fps streaming Markdown

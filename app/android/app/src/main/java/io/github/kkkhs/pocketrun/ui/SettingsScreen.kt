@@ -51,6 +51,7 @@ import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.ThemePreference
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
 import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
+import io.github.kkkhs.pocketrun.ui.components.PillButton
 import kotlinx.coroutines.launch
 
 internal data class ModelPresetItem(

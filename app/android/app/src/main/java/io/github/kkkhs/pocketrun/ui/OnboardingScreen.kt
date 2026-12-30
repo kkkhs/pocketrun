@@ -42,12 +42,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
 import io.github.kkkhs.pocketrun.PocketRunRuntime
+import io.github.kkkhs.pocketrun.ui.components.CompactTextInput
+import io.github.kkkhs.pocketrun.ui.components.PillButton
+import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupSheet
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun OnboardingScreen(
     runtime: PocketRunRuntime,
+    viewModelFactory: ViewModelProvider.Factory,
     activity: Activity?,
     onFinished: () -> Unit,
 ) {
@@ -304,7 +309,7 @@ internal fun OnboardingScreen(
 
     if (showWirelessSheet) {
         WirelessSetupSheet(
-            runtime = runtime,
+            viewModelFactory = viewModelFactory,
             activity = activity,
             onDismiss = { showWirelessSheet = false },
             onReady = { showWirelessSheet = false },
