@@ -28,6 +28,7 @@ import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherUiState
 import io.github.kkkhs.pocketrun.ui.feature.sheets.VirtualDisplaySheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupSheet
+import io.github.kkkhs.pocketrun.ui.feature.tasks.TasksRoute
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -137,8 +138,8 @@ internal fun PocketRunApp(
                 )
             }
             route == AppRoute.TASKS -> {
-                TasksScreen(
-                    runtime = runtime,
+                TasksRoute(
+                    viewModelFactory = viewModelFactory,
                     activity = activity,
                     onBack = { route = AppRoute.CHAT },
                     onOpenConversation = { convId ->

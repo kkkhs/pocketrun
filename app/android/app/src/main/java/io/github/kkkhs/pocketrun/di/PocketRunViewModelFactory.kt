@@ -8,6 +8,9 @@ import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.MemoryViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.VirtualDisplayViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupViewModel
+import io.github.kkkhs.pocketrun.ui.feature.tasks.CoordinatorTasksChatPort
+import io.github.kkkhs.pocketrun.ui.feature.tasks.TasksViewModel
+import io.github.kkkhs.pocketrun.ui.feature.tasks.VoiceTasksSpeechPort
 
 /**
  * Zero-reflection manual [ViewModelProvider.Factory] backed by [AppContainer].
@@ -40,7 +43,15 @@ internal class PocketRunViewModelFactory(
             memoryRepository = container.memoryRepository,
         ) as T
 
-        // Phase 4b: TasksViewModel
+        TasksViewModel::class.java -> TasksViewModel(
+            missionRepository = container.missionRepository,
+            chatPort = CoordinatorTasksChatPort(
+                chatCoordinator = container.chatCoordinator,
+                scheduledTaskRunner = container.scheduledTaskRunner,
+            ),
+            speechPort = VoiceTasksSpeechPort(container.voiceReadAloud),
+        ) as T
+
         // Phase 4B: ChatViewModel, SettingsViewModel, WorkspaceFilesViewModel,
         //           OnboardingViewModel, LiveScreenViewModel, QuickPromptViewModel
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
