@@ -19,8 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.PendingChatApproval
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.ShieldIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ShieldIcon
 
 internal enum class ApprovalCardStyle {
     PROMINENT,

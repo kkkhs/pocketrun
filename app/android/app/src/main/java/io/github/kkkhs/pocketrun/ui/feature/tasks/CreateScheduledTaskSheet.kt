@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ScheduleKind
 import io.github.kkkhs.pocketrun.taskhost.ScheduledTask
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.components.CompactTextInput
 import io.github.kkkhs.pocketrun.ui.components.PillButton

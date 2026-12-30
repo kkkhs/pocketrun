@@ -1,4 +1,9 @@
-package io.github.kkkhs.pocketrun.ui
+package io.github.kkkhs.pocketrun.ui.components
+
+import io.github.kkkhs.pocketrun.ui.theme.CheckIcon
+import io.github.kkkhs.pocketrun.ui.theme.CopyIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable

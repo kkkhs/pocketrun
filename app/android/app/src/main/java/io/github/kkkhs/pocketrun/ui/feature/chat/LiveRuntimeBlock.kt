@@ -40,10 +40,10 @@ import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
 import io.github.kkkhs.pocketrun.taskhost.DisplayEngineKind
-import io.github.kkkhs.pocketrun.ui.ChevronIcon
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.RefreshIcon
-import io.github.kkkhs.pocketrun.ui.StreamingMarkdownView
+import io.github.kkkhs.pocketrun.ui.theme.ChevronIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.RefreshIcon
+import io.github.kkkhs.pocketrun.ui.components.StreamingMarkdownView
 import io.github.kkkhs.pocketrun.ui.components.ApprovalCard
 import io.github.kkkhs.pocketrun.ui.components.ApprovalCardStyle
 import io.github.kkkhs.pocketrun.ui.components.PillButton

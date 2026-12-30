@@ -1,4 +1,4 @@
-package io.github.kkkhs.pocketrun.ui
+package io.github.kkkhs.pocketrun.ui.theme
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image

@@ -29,16 +29,16 @@ import io.github.kkkhs.pocketrun.taskhost.AgentInboxCodec
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxItem
 import io.github.kkkhs.pocketrun.taskhost.InboxItemKind
 import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
-import io.github.kkkhs.pocketrun.ui.CheckIcon
-import io.github.kkkhs.pocketrun.ui.ClockIcon
-import io.github.kkkhs.pocketrun.ui.FolderIcon
-import io.github.kkkhs.pocketrun.ui.GlobeIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.ShieldIcon
-import io.github.kkkhs.pocketrun.ui.SparkleIcon
-import io.github.kkkhs.pocketrun.ui.SpeakerIcon
-import io.github.kkkhs.pocketrun.ui.StopSquareIcon
-import io.github.kkkhs.pocketrun.ui.TrashIcon
+import io.github.kkkhs.pocketrun.ui.theme.CheckIcon
+import io.github.kkkhs.pocketrun.ui.theme.ClockIcon
+import io.github.kkkhs.pocketrun.ui.theme.FolderIcon
+import io.github.kkkhs.pocketrun.ui.theme.GlobeIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ShieldIcon
+import io.github.kkkhs.pocketrun.ui.theme.SparkleIcon
+import io.github.kkkhs.pocketrun.ui.theme.SpeakerIcon
+import io.github.kkkhs.pocketrun.ui.theme.StopSquareIcon
+import io.github.kkkhs.pocketrun.ui.theme.TrashIcon
 
 @Composable
 internal fun InboxFeedCard(

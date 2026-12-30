@@ -32,18 +32,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatMessage
-import io.github.kkkhs.pocketrun.ui.CheckIcon
-import io.github.kkkhs.pocketrun.ui.ChevronIcon
-import io.github.kkkhs.pocketrun.ui.CopyIcon
-import io.github.kkkhs.pocketrun.ui.FolderIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.MarkdownView
-import io.github.kkkhs.pocketrun.ui.RefreshIcon
-import io.github.kkkhs.pocketrun.ui.ShareIcon
-import io.github.kkkhs.pocketrun.ui.SparkleIcon
-import io.github.kkkhs.pocketrun.ui.SpeakerIcon
-import io.github.kkkhs.pocketrun.ui.StopSquareIcon
+import io.github.kkkhs.pocketrun.ui.theme.CheckIcon
+import io.github.kkkhs.pocketrun.ui.theme.ChevronIcon
+import io.github.kkkhs.pocketrun.ui.theme.CopyIcon
+import io.github.kkkhs.pocketrun.ui.theme.FolderIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.components.MarkdownView
+import io.github.kkkhs.pocketrun.ui.theme.RefreshIcon
+import io.github.kkkhs.pocketrun.ui.theme.ShareIcon
+import io.github.kkkhs.pocketrun.ui.theme.SparkleIcon
+import io.github.kkkhs.pocketrun.ui.theme.SpeakerIcon
+import io.github.kkkhs.pocketrun.ui.theme.StopSquareIcon
 import kotlinx.coroutines.delay
 
 @Composable

@@ -28,15 +28,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kkkhs.pocketrun.ui.ChevronIcon
-import io.github.kkkhs.pocketrun.ui.ClockIcon
-import io.github.kkkhs.pocketrun.ui.GlobeIcon
-import io.github.kkkhs.pocketrun.ui.ImageIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.MemoryDotIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunBrandMark
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.SparkleIcon
+import io.github.kkkhs.pocketrun.ui.theme.ChevronIcon
+import io.github.kkkhs.pocketrun.ui.theme.ClockIcon
+import io.github.kkkhs.pocketrun.ui.theme.GlobeIcon
+import io.github.kkkhs.pocketrun.ui.theme.ImageIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.MemoryDotIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunBrandMark
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.SparkleIcon
 import java.util.Calendar
 
 private data class StarterAction(

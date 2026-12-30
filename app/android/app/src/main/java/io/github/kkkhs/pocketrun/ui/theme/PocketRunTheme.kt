@@ -1,4 +1,4 @@
-package io.github.kkkhs.pocketrun.ui
+package io.github.kkkhs.pocketrun.ui.theme
 
 import android.app.Activity
 import android.os.Build

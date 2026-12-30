@@ -6,7 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
-import io.github.kkkhs.pocketrun.ui.PocketRunApp
+import io.github.kkkhs.pocketrun.di.PocketRunViewModelFactory
+import io.github.kkkhs.pocketrun.ui.navigation.PocketRunApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -19,11 +20,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleLaunchIntent(intent)
-        val runtime = (application as MainApplication).runtime
+        val container = (application as MainApplication).container
+        val viewModelFactory = PocketRunViewModelFactory(container)
         setContent {
             PocketRunApp(
-                runtime = runtime,
+                container = container,
                 activity = this,
+                viewModelFactory = viewModelFactory,
                 openPhoneTwinTrigger = openPhoneTwinTrigger,
                 openTasksTrigger = openTasksTrigger,
                 openConversationRequest = openConversationRequest,
@@ -57,9 +60,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val runtime = (application as MainApplication).runtime
+        val container = (application as MainApplication).container
         lifecycleScope.launch {
-            runCatching { runtime.agent.refreshReadiness() }
+            runCatching { container.readinessRepository.refresh() }
         }
     }
 

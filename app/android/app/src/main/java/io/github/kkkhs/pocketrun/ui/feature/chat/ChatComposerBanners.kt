@@ -31,12 +31,12 @@ import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.ClipboardSuggestion
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
-import io.github.kkkhs.pocketrun.ui.CloseIcon
-import io.github.kkkhs.pocketrun.ui.CopyIcon
-import io.github.kkkhs.pocketrun.ui.GlobeIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.ShieldIcon
+import io.github.kkkhs.pocketrun.ui.theme.CloseIcon
+import io.github.kkkhs.pocketrun.ui.theme.CopyIcon
+import io.github.kkkhs.pocketrun.ui.theme.GlobeIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ShieldIcon
 import io.github.kkkhs.pocketrun.ui.components.formatByteSize
 
 @Composable

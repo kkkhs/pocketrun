@@ -27,9 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ScheduleKind
-import io.github.kkkhs.pocketrun.ui.ClockIcon
-import io.github.kkkhs.pocketrun.ui.GlobeIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ClockIcon
+import io.github.kkkhs.pocketrun.ui.theme.GlobeIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 
 internal fun LazyListScope.schedulesTabSection(
     state: TasksUiState,

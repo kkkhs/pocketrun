@@ -9,10 +9,6 @@ class MainApplication : Application() {
         PocketRunAppContainer(this)
     }
 
-    internal val runtime: PocketRunRuntime by lazy {
-        PocketRunRuntime(container)
-    }
-
     override fun onCreate() {
         super.onCreate()
         if (!isDisplayDemoProcess()) {

@@ -31,10 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ScheduledTask
 import io.github.kkkhs.pocketrun.taskhost.ScheduledTaskClock
-import io.github.kkkhs.pocketrun.ui.EditIcon
-import io.github.kkkhs.pocketrun.ui.PlayIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.TrashIcon
+import io.github.kkkhs.pocketrun.ui.theme.EditIcon
+import io.github.kkkhs.pocketrun.ui.theme.PlayIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.TrashIcon
 
 @Composable
 internal fun ScheduledTaskCard(

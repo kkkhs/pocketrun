@@ -29,8 +29,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kkkhs.pocketrun.ui.CloseIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.CloseIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import java.util.Locale
 
 @Composable

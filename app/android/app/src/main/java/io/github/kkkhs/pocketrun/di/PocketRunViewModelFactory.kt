@@ -8,10 +8,23 @@ import io.github.kkkhs.pocketrun.ui.feature.chat.CoordinatorChatSessionPort
 import io.github.kkkhs.pocketrun.ui.feature.chat.NavigatorChatSystemPort
 import io.github.kkkhs.pocketrun.ui.feature.chat.RepositoryChatMissionPort
 import io.github.kkkhs.pocketrun.ui.feature.chat.VoiceChatReadAloudPort
+import io.github.kkkhs.pocketrun.ui.feature.files.RepositoryWorkspaceFilesPort
+import io.github.kkkhs.pocketrun.ui.feature.files.WorkspaceFilesViewModel
+import io.github.kkkhs.pocketrun.ui.feature.onboarding.OnboardingViewModel
+import io.github.kkkhs.pocketrun.ui.feature.onboarding.RepositoryOnboardingModelPort
+import io.github.kkkhs.pocketrun.ui.feature.quickprompt.AndroidQuickPromptImageImporter
+import io.github.kkkhs.pocketrun.ui.feature.quickprompt.CoordinatorQuickPromptChatPort
+import io.github.kkkhs.pocketrun.ui.feature.quickprompt.QuickPromptViewModel
+import io.github.kkkhs.pocketrun.ui.feature.settings.RepositorySettingsModelPort
+import io.github.kkkhs.pocketrun.ui.feature.settings.RepositorySettingsPreferencesPort
+import io.github.kkkhs.pocketrun.ui.feature.settings.SettingsViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.AdbVirtualDisplayGateway
 import io.github.kkkhs.pocketrun.ui.feature.sheets.AdbWirelessGateway
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactViewModel
+import io.github.kkkhs.pocketrun.ui.feature.sheets.ControllerLiveScreenSessionPort
+import io.github.kkkhs.pocketrun.ui.feature.sheets.LiveScreenViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.MemoryViewModel
+import io.github.kkkhs.pocketrun.ui.feature.sheets.RepositoryLiveScreenPrefsPort
 import io.github.kkkhs.pocketrun.ui.feature.sheets.VirtualDisplayViewModel
 import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupViewModel
 import io.github.kkkhs.pocketrun.ui.feature.tasks.CoordinatorTasksChatPort
@@ -20,7 +33,7 @@ import io.github.kkkhs.pocketrun.ui.feature.tasks.VoiceTasksSpeechPort
 
 /**
  * Zero-reflection manual [ViewModelProvider.Factory] backed by [AppContainer].
- * Feature ViewModels are registered explicitly here as each screen migrates in Phase 4.
+ * Every feature screen and stateful sheet ViewModel is wired explicitly here.
  */
 internal class PocketRunViewModelFactory(
     private val container: AppContainer,
@@ -49,6 +62,15 @@ internal class PocketRunViewModelFactory(
             memoryRepository = container.memoryRepository,
         ) as T
 
+        LiveScreenViewModel::class.java -> LiveScreenViewModel(
+            accessibilityStateFlow = container.accessibilityBridge.state,
+            sessionPort = ControllerLiveScreenSessionPort(container.liveScreen),
+            modelConfigFlow = container.modelRepository.modelConfig,
+            prefsPort = RepositoryLiveScreenPrefsPort(container.preferences),
+            readinessRefresher = { container.readinessRepository.refresh() },
+            openAccessibilitySettings = { container.systemNavigator.openAccessibilitySettings() },
+        ) as T
+
         TasksViewModel::class.java -> TasksViewModel(
             missionRepository = container.missionRepository,
             chatPort = CoordinatorTasksChatPort(
@@ -75,8 +97,33 @@ internal class PocketRunViewModelFactory(
             mediaPort = AndroidChatMediaPort(container.appContext),
         ) as T
 
-        // Phase 4d: SettingsViewModel, WorkspaceFilesViewModel,
-        //           OnboardingViewModel, LiveScreenViewModel, QuickPromptViewModel
+        SettingsViewModel::class.java -> SettingsViewModel(
+            modelPort = RepositorySettingsModelPort(container.modelRepository),
+            preferencesPort = RepositorySettingsPreferencesPort(
+                preferences = container.preferences,
+                onApprovalModeChanged = container.chatCoordinator::setApprovalMode,
+            ),
+            readinessFlow = container.readinessRepository.readiness,
+            accessibilityStateFlow = container.accessibilityBridge.state,
+            liveScreenStateFlow = container.liveScreen.state,
+        ) as T
+
+        WorkspaceFilesViewModel::class.java -> WorkspaceFilesViewModel(
+            filesPort = RepositoryWorkspaceFilesPort(container.workspaceRepository),
+        ) as T
+
+        OnboardingViewModel::class.java -> OnboardingViewModel(
+            modelPort = RepositoryOnboardingModelPort(container.modelRepository),
+        ) as T
+
+        QuickPromptViewModel::class.java -> QuickPromptViewModel(
+            chatPort = CoordinatorQuickPromptChatPort(container.chatCoordinator),
+            themePreferenceFlow = container.preferences.themePreference,
+            readinessFlow = container.readinessRepository.readiness,
+            imageImporter = AndroidQuickPromptImageImporter(container.appContext),
+            copyToClipboard = { text -> container.systemNavigator.copyToClipboard(text) },
+        ) as T
+
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }

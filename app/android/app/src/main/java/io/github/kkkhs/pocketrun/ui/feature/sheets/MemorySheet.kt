@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.TrashIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.TrashIcon
 import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.components.CompactTextInput
 import io.github.kkkhs.pocketrun.ui.components.PillButton

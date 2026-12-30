@@ -7,7 +7,6 @@ import io.github.kkkhs.pocketrun.AdbController
 import io.github.kkkhs.pocketrun.AgentForegroundService
 import io.github.kkkhs.pocketrun.BuildConfig
 import io.github.kkkhs.pocketrun.LiveVoiceScreenController
-import io.github.kkkhs.pocketrun.PocketRunController
 import io.github.kkkhs.pocketrun.ScheduledTaskScheduler
 import io.github.kkkhs.pocketrun.VoiceReadAloudController
 import io.github.kkkhs.pocketrun.core.preferences.AppPreferencesRepository
@@ -69,7 +68,6 @@ internal interface AppContainer : Closeable {
     val scheduledTaskRunner: ScheduledTaskRunner
     val liveScreen: LiveVoiceScreenController
     val foregroundNotifications: ForegroundNotificationCoordinator
-    val agent: PocketRunController
 
     fun initializeProcessComponents()
 }
@@ -209,21 +207,6 @@ internal class PocketRunAppContainer(
         activeToolHint = chatCoordinator.activeToolHint,
         scheduledContextProvider = { scheduledTaskRunner.currentNotificationContext() },
         hasMicPermission = { ForegroundNotificationCoordinator.hasRecordAudioPermission(appContext) },
-    )
-
-    override val agent: PocketRunController = PocketRunController(
-        context = appContext,
-        chatCoordinator = chatCoordinator,
-        modelRepository = modelRepository,
-        memoryRepository = memoryRepository,
-        workspaceRepository = workspaceRepository,
-        missionRepository = missionRepository,
-        scheduledTaskRunner = scheduledTaskRunner,
-        readinessRepository = readinessRepository,
-        preferences = preferences,
-        accessibilityBridge = accessibilityBridge,
-        systemNavigator = systemNavigator,
-        voiceReadAloud = voiceReadAloud,
     )
 
     override fun initializeProcessComponents() {

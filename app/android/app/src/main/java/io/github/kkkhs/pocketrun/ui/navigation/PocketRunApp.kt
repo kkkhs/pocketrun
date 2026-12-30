@@ -1,4 +1,4 @@
-package io.github.kkkhs.pocketrun.ui
+package io.github.kkkhs.pocketrun.ui.navigation
 
 import android.app.Activity
 import android.content.Intent
@@ -16,20 +16,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.QuickPromptActivity
+import io.github.kkkhs.pocketrun.di.AppContainer
 import io.github.kkkhs.pocketrun.di.PocketRunViewModelFactory
 import io.github.kkkhs.pocketrun.ui.feature.chat.ChatRoute
+import io.github.kkkhs.pocketrun.ui.feature.files.WorkspaceFilesRoute
+import io.github.kkkhs.pocketrun.ui.feature.onboarding.OnboardingRoute
+import io.github.kkkhs.pocketrun.ui.feature.settings.SettingsRoute
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsUiState
+import io.github.kkkhs.pocketrun.ui.feature.sheets.LiveScreenSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.MemorySheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ModelQuickSwitcherUiState
 import io.github.kkkhs.pocketrun.ui.feature.sheets.VirtualDisplaySheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupSheet
 import io.github.kkkhs.pocketrun.ui.feature.tasks.TasksRoute
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -43,16 +50,14 @@ private enum class AppRoute {
 
 @Composable
 internal fun PocketRunApp(
-    runtime: PocketRunRuntime,
+    container: AppContainer,
     activity: Activity?,
+    viewModelFactory: ViewModelProvider.Factory = remember(container) { PocketRunViewModelFactory(container) },
     openPhoneTwinTrigger: StateFlow<Int> = MutableStateFlow(0),
     openTasksTrigger: StateFlow<Int> = MutableStateFlow(0),
     openConversationRequest: StateFlow<String?> = MutableStateFlow(null),
     onConversationRequestConsumed: () -> Unit = {},
 ) {
-    val container = runtime.container
-    val viewModelFactory = remember(container) { PocketRunViewModelFactory(container) }
-
     val themePref by container.preferences.themePreference.collectAsStateWithLifecycle()
     val bootstrapped by container.chatCoordinator.bootstrapped.collectAsStateWithLifecycle()
     val modelConfig by container.modelRepository.modelConfig.collectAsStateWithLifecycle()
@@ -131,8 +136,7 @@ internal fun PocketRunApp(
                 }
             }
             !modelConfig.hasCredential && !dismissedOnboarding -> {
-                OnboardingScreen(
-                    runtime = runtime,
+                OnboardingRoute(
                     viewModelFactory = viewModelFactory,
                     activity = activity,
                     onFinished = { dismissedOnboarding = true },
@@ -152,8 +156,8 @@ internal fun PocketRunApp(
                 )
             }
             route == AppRoute.SETTINGS -> {
-                SettingsScreen(
-                    runtime = runtime,
+                SettingsRoute(
+                    viewModelFactory = viewModelFactory,
                     onBack = { route = AppRoute.CHAT },
                     onOpenDiagnostics = { showDiagnostics = true },
                     onOpenWireless = { showWirelessSheet = true },
@@ -161,8 +165,8 @@ internal fun PocketRunApp(
                 )
             }
             route == AppRoute.FILES -> {
-                WorkspaceFilesScreen(
-                    runtime = runtime,
+                WorkspaceFilesRoute(
+                    viewModelFactory = viewModelFactory,
                     onBack = { route = AppRoute.CHAT },
                     onOpenFile = { path -> activeArtifactPath = path },
                     onAskInChat = { prompt ->
@@ -209,7 +213,7 @@ internal fun PocketRunApp(
 
         if (showLiveScreenSheet) {
             LiveScreenSheet(
-                runtime = runtime,
+                viewModelFactory = viewModelFactory,
                 onDismiss = { showLiveScreenSheet = false },
                 onOpenWireless = { showWirelessSheet = true },
             )

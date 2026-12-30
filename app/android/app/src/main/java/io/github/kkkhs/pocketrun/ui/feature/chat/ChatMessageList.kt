@@ -52,8 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatMessage
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
-import io.github.kkkhs.pocketrun.ui.ArrowDownIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ArrowDownIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import java.io.File
 import kotlin.math.abs
 

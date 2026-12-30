@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.DisplayEngineKind
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.components.PillButton
 import io.github.kkkhs.pocketrun.ui.components.SheetDragHandle

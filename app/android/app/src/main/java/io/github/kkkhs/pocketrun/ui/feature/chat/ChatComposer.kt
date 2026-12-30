@@ -26,12 +26,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kkkhs.pocketrun.ui.ArrowUpIcon
-import io.github.kkkhs.pocketrun.ui.ImageIcon
-import io.github.kkkhs.pocketrun.ui.MicIcon
-import io.github.kkkhs.pocketrun.ui.PlusIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.StopSquareIcon
+import io.github.kkkhs.pocketrun.ui.theme.ArrowUpIcon
+import io.github.kkkhs.pocketrun.ui.theme.ImageIcon
+import io.github.kkkhs.pocketrun.ui.theme.MicIcon
+import io.github.kkkhs.pocketrun.ui.theme.PlusIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.StopSquareIcon
 
 @Composable
 internal fun ChatComposer(

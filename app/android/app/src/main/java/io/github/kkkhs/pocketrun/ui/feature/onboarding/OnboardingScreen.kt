@@ -1,4 +1,4 @@
-package io.github.kkkhs.pocketrun.ui
+package io.github.kkkhs.pocketrun.ui.feature.onboarding
 
 import android.app.Activity
 import androidx.compose.foundation.background
@@ -25,11 +25,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,32 +40,52 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
-import io.github.kkkhs.pocketrun.PocketRunRuntime
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kkkhs.pocketrun.ui.components.CompactTextInput
 import io.github.kkkhs.pocketrun.ui.components.PillButton
+import io.github.kkkhs.pocketrun.ui.feature.settings.BUILTIN_MODEL_PRESETS
 import io.github.kkkhs.pocketrun.ui.feature.sheets.WirelessSetupSheet
-import kotlinx.coroutines.launch
+import io.github.kkkhs.pocketrun.ui.theme.GlobeIcon
+import io.github.kkkhs.pocketrun.ui.theme.ImageIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunBrandMark
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.SparkleIcon
 
 @Composable
-internal fun OnboardingScreen(
-    runtime: PocketRunRuntime,
+internal fun OnboardingRoute(
     viewModelFactory: ViewModelProvider.Factory,
     activity: Activity?,
     onFinished: () -> Unit,
 ) {
+    val viewModel: OnboardingViewModel = viewModel(factory = viewModelFactory)
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                OnboardingEffect.Finished -> onFinished()
+            }
+        }
+    }
+
+    OnboardingScreenContent(
+        state = state,
+        viewModelFactory = viewModelFactory,
+        activity = activity,
+        onAction = viewModel::onAction,
+    )
+}
+
+@Composable
+internal fun OnboardingScreenContent(
+    state: OnboardingUiState,
+    viewModelFactory: ViewModelProvider.Factory,
+    activity: Activity?,
+    onAction: (OnboardingAction) -> Unit,
+) {
     val colors = LocalPocketColors.current
-    val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf("welcome") }
-    var selectedPreset by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first()) }
-    var endpoint by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first().endpoint) }
-    var model by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first().model) }
-    var protocol by remember { mutableStateOf(BUILTIN_MODEL_PRESETS.first().protocol) }
-    var apiKey by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var testing by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var showWirelessSheet by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -82,7 +99,7 @@ internal fun OnboardingScreen(
             .imePadding()
             .navigationBarsPadding(),
     ) {
-        if (step == "welcome") {
+        if (state.step == OnboardingStep.WELCOME) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -132,7 +149,7 @@ internal fun OnboardingScreen(
                     bg = colors.accent,
                     fg = Color.White,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { step = "model" },
+                    onClick = { onAction(OnboardingAction.ProceedToModelSetup) },
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -140,7 +157,7 @@ internal fun OnboardingScreen(
                     color = colors.muted,
                     fontSize = 13.5.sp,
                     modifier = Modifier
-                        .clickable(onClick = onFinished)
+                        .clickable { onAction(OnboardingAction.Skip) }
                         .padding(vertical = 8.dp),
                 )
             }
@@ -165,17 +182,12 @@ internal fun OnboardingScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BUILTIN_MODEL_PRESETS.forEach { preset ->
-                        val active = selectedPreset.id == preset.id
+                        val active = state.selectedPreset.id == preset.id
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(if (active) colors.accentSoft else colors.surfaceAlt)
-                                .clickable {
-                                    selectedPreset = preset
-                                    endpoint = preset.endpoint
-                                    model = preset.model
-                                    protocol = preset.protocol
-                                }
+                                .clickable { onAction(OnboardingAction.SelectPreset(preset)) }
                                 .padding(horizontal = 13.dp, vertical = 8.dp),
                         ) {
                             Text(
@@ -197,8 +209,20 @@ internal fun OnboardingScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CompactTextInput(endpoint, { endpoint = it }, "HTTPS 接口地址", colors, colors.surfaceAlt)
-                    CompactTextInput(model, { model = it }, "模型名称", colors, colors.surfaceAlt)
+                    CompactTextInput(
+                        value = state.endpoint,
+                        onValueChange = { onAction(OnboardingAction.UpdateEndpoint(it)) },
+                        placeholder = "HTTPS 接口地址",
+                        colors = colors,
+                        bg = colors.surfaceAlt,
+                    )
+                    CompactTextInput(
+                        value = state.model,
+                        onValueChange = { onAction(OnboardingAction.UpdateModel(it)) },
+                        placeholder = "模型名称",
+                        colors = colors,
+                        bg = colors.surfaceAlt,
+                    )
                     Box(
                         contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
@@ -207,10 +231,10 @@ internal fun OnboardingScreen(
                             .background(colors.surfaceAlt)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
-                        if (apiKey.isEmpty()) Text("粘贴 API Key (sk-...)", color = colors.muted, fontSize = 14.sp)
+                        if (state.apiKey.isEmpty()) Text("粘贴 API Key (sk-...)", color = colors.muted, fontSize = 14.sp)
                         BasicTextField(
-                            value = apiKey,
-                            onValueChange = { apiKey = it },
+                            value = state.apiKey,
+                            onValueChange = { onAction(OnboardingAction.UpdateApiKey(it)) },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             textStyle = TextStyle(color = colors.text, fontSize = 14.5.sp),
@@ -220,68 +244,28 @@ internal fun OnboardingScreen(
                     }
                 }
 
-                if (error != null) Text(error!!, color = colors.danger, fontSize = 13.sp)
-                if (notice != null) Text(notice!!, color = colors.online, fontSize = 13.sp)
+                if (state.error != null) Text(state.error, color = colors.danger, fontSize = 13.sp)
+                if (state.notice != null) Text(state.notice, color = colors.online, fontSize = 13.sp)
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     PillButton(
-                        label = if (testing) "测试中…" else "测试连接",
+                        label = if (state.testing) "测试中…" else "测试连接",
                         bg = colors.surfaceAlt,
                         fg = colors.text,
-                        enabled = !busy && !testing,
+                        enabled = !state.busy && !state.testing,
                         modifier = Modifier.weight(0.9f),
-                        onClick = {
-                            scope.launch {
-                                testing = true
-                                error = null
-                                notice = null
-                                runCatching {
-                                    runtime.agent.testModelConnection(
-                                        endpoint = endpoint,
-                                        model = model,
-                                        apiKey = apiKey,
-                                        protocol = protocol,
-                                    )
-                                }.onSuccess { ms ->
-                                    notice = "✓ 连接成功（${ms}ms），可以安心保存！"
-                                }.onFailure {
-                                    error = it.message ?: "连接失败，请核对地址与 API Key。"
-                                }
-                                testing = false
-                            }
-                        },
+                        onClick = { onAction(OnboardingAction.TestConnection) },
                     )
                     PillButton(
-                        label = if (busy) "保存中…" else "保存并进入对话",
+                        label = if (state.busy) "保存中…" else "保存并进入对话",
                         bg = colors.accent,
                         fg = Color.White,
-                        enabled = !busy && !testing,
+                        enabled = !state.busy && !state.testing,
                         modifier = Modifier.weight(1.3f),
-                        onClick = {
-                            scope.launch {
-                                busy = true
-                                error = null
-                                notice = null
-                                runCatching {
-                                    runtime.agent.saveModelProfile(
-                                        id = selectedPreset.id,
-                                        name = selectedPreset.name,
-                                        endpoint = endpoint,
-                                        model = model,
-                                        apiKey = apiKey,
-                                        protocol = protocol,
-                                    )
-                                }.onSuccess {
-                                    onFinished()
-                                }.onFailure {
-                                    error = it.message ?: "请检查 API 地址与有效的 API Key。"
-                                }
-                                busy = false
-                            }
-                        },
+                        onClick = { onAction(OnboardingAction.SaveAndFinish) },
                     )
                 }
 
@@ -294,25 +278,29 @@ internal fun OnboardingScreen(
                         color = colors.accent,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { showWirelessSheet = true }.padding(vertical = 6.dp),
+                        modifier = Modifier
+                            .clickable { onAction(OnboardingAction.OpenWirelessSheet) }
+                            .padding(vertical = 6.dp),
                     )
                     Text(
                         text = "跳过",
                         color = colors.muted,
                         fontSize = 13.5.sp,
-                        modifier = Modifier.clickable(onClick = onFinished).padding(vertical = 6.dp),
+                        modifier = Modifier
+                            .clickable { onAction(OnboardingAction.Skip) }
+                            .padding(vertical = 6.dp),
                     )
                 }
             }
         }
     }
 
-    if (showWirelessSheet) {
+    if (state.showWirelessSheet) {
         WirelessSetupSheet(
             viewModelFactory = viewModelFactory,
             activity = activity,
-            onDismiss = { showWirelessSheet = false },
-            onReady = { showWirelessSheet = false },
+            onDismiss = { onAction(OnboardingAction.DismissWirelessSheet) },
+            onReady = { onAction(OnboardingAction.DismissWirelessSheet) },
         )
     }
 }

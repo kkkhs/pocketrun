@@ -23,8 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ModelProfileSummary
-import io.github.kkkhs.pocketrun.ui.CheckIcon
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.CheckIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
 import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.components.SheetDragHandle
 import io.github.kkkhs.pocketrun.ui.components.consumerProfileSubtitle

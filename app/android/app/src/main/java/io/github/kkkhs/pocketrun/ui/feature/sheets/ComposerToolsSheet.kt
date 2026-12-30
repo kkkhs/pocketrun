@@ -30,16 +30,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
-import io.github.kkkhs.pocketrun.ui.CameraIcon
-import io.github.kkkhs.pocketrun.ui.ChevronIcon
-import io.github.kkkhs.pocketrun.ui.FolderIcon
-import io.github.kkkhs.pocketrun.ui.GridAppsIcon
-import io.github.kkkhs.pocketrun.ui.ImageIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
-import io.github.kkkhs.pocketrun.ui.MemoryDotIcon
-import io.github.kkkhs.pocketrun.ui.PhoneScreenIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.CameraIcon
+import io.github.kkkhs.pocketrun.ui.theme.ChevronIcon
+import io.github.kkkhs.pocketrun.ui.theme.FolderIcon
+import io.github.kkkhs.pocketrun.ui.theme.GridAppsIcon
+import io.github.kkkhs.pocketrun.ui.theme.ImageIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.MemoryDotIcon
+import io.github.kkkhs.pocketrun.ui.theme.PhoneScreenIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import io.github.kkkhs.pocketrun.ui.components.CircleCloseButton
 import io.github.kkkhs.pocketrun.ui.components.SheetDragHandle
 

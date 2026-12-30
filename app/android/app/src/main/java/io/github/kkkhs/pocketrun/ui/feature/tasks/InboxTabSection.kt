@@ -23,9 +23,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ScheduledTaskClock
-import io.github.kkkhs.pocketrun.ui.ClockIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ClockIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 import io.github.kkkhs.pocketrun.ui.components.PillButton
 
 internal fun LazyListScope.inboxTabSection(

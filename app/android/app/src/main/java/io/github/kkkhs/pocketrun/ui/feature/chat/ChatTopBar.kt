@@ -24,10 +24,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
-import io.github.kkkhs.pocketrun.ui.ChevronIcon
-import io.github.kkkhs.pocketrun.ui.MenuIcon
-import io.github.kkkhs.pocketrun.ui.NewChatIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.ChevronIcon
+import io.github.kkkhs.pocketrun.ui.theme.MenuIcon
+import io.github.kkkhs.pocketrun.ui.theme.NewChatIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
 
 /**
  * Mainstream 3-anchor top bar (Left: Drawer with unread badge, Center: Model selector pill, Right: New Chat).

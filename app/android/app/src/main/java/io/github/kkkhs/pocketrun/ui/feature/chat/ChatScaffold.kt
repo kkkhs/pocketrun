@@ -30,7 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kkkhs.pocketrun.ui.LocalPocketColors
+import io.github.kkkhs.pocketrun.ui.theme.LocalPocketColors
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ComposerToolsSheet
 
 @Composable

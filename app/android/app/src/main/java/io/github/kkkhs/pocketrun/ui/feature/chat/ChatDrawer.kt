@@ -34,18 +34,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kkkhs.pocketrun.taskhost.ChatConversation
-import io.github.kkkhs.pocketrun.ui.CloseIcon
-import io.github.kkkhs.pocketrun.ui.FolderIcon
-import io.github.kkkhs.pocketrun.ui.GridAppsIcon
-import io.github.kkkhs.pocketrun.ui.InboxIcon
-import io.github.kkkhs.pocketrun.ui.NewChatIcon
-import io.github.kkkhs.pocketrun.ui.PhoneScreenIcon
-import io.github.kkkhs.pocketrun.ui.PocketRunBrandMark
-import io.github.kkkhs.pocketrun.ui.PocketRunColors
-import io.github.kkkhs.pocketrun.ui.SearchIcon
-import io.github.kkkhs.pocketrun.ui.SettingsGearIcon
-import io.github.kkkhs.pocketrun.ui.ShieldIcon
-import io.github.kkkhs.pocketrun.ui.TrashIcon
+import io.github.kkkhs.pocketrun.ui.theme.CloseIcon
+import io.github.kkkhs.pocketrun.ui.theme.FolderIcon
+import io.github.kkkhs.pocketrun.ui.theme.GridAppsIcon
+import io.github.kkkhs.pocketrun.ui.theme.InboxIcon
+import io.github.kkkhs.pocketrun.ui.theme.NewChatIcon
+import io.github.kkkhs.pocketrun.ui.theme.PhoneScreenIcon
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunBrandMark
+import io.github.kkkhs.pocketrun.ui.theme.PocketRunColors
+import io.github.kkkhs.pocketrun.ui.theme.SearchIcon
+import io.github.kkkhs.pocketrun.ui.theme.SettingsGearIcon
+import io.github.kkkhs.pocketrun.ui.theme.ShieldIcon
+import io.github.kkkhs.pocketrun.ui.theme.TrashIcon
 
 @Composable
 internal fun ChatDrawerSheet(
