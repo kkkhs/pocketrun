@@ -15,7 +15,11 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Foreground keep-alive & interactive status-bar progress service while an AI turn is executing.
@@ -25,7 +29,7 @@ import java.util.concurrent.Executors
  * - High-priority "允许执行 / 拒绝" approval actions bound to the exact requestNonce
  */
 class AgentForegroundService : Service() {
-    private val actionExecutor = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-NotifAction") }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var startedAtMillis: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -40,8 +44,8 @@ class AgentForegroundService : Service() {
         when (intent?.action) {
             ACTION_STOP_LIVE_SCREEN -> {
                 val app = application as? MainApplication
-                actionExecutor.execute {
-                    runCatching { app?.runtime?.liveScreen?.stopSession("已从通知栏停止实时看屏") }
+                serviceScope.launch {
+                    runCatching { app?.container?.liveScreen?.stopSession("已从通知栏停止实时看屏") }
                 }
                 return START_NOT_STICKY
             }
@@ -59,12 +63,8 @@ class AgentForegroundService : Service() {
             }
             ACTION_CANCEL_TURN -> {
                 val app = application as? MainApplication
-                actionExecutor.execute {
-                    runCatching {
-                        kotlinx.coroutines.runBlocking {
-                            app?.runtime?.agent?.cancelChatTurn()
-                        }
-                    }
+                serviceScope.launch {
+                    runCatching { app?.container?.agent?.cancelChatTurn() }
                 }
                 return START_NOT_STICKY
             }
@@ -74,12 +74,8 @@ class AgentForegroundService : Service() {
                 manager?.cancel(APPROVAL_ID)
                 if (nonce.isNotBlank()) {
                     val app = application as? MainApplication
-                    actionExecutor.execute {
-                        runCatching {
-                            kotlinx.coroutines.runBlocking {
-                                app?.runtime?.agent?.decideApproval(nonce, approve)
-                            }
-                        }
+                    serviceScope.launch {
+                        runCatching { app?.container?.agent?.decideApproval(nonce, approve) }
                     }
                 }
                 return START_NOT_STICKY
@@ -96,11 +92,9 @@ class AgentForegroundService : Service() {
                     ),
                 )
                 val app = application as? MainApplication
-                actionExecutor.execute {
+                serviceScope.launch {
                     runCatching {
-                        kotlinx.coroutines.runBlocking {
-                            app?.runtime?.agent?.runDueScheduledTasks(taskId.ifBlank { null })
-                        }
+                        app?.container?.agent?.runDueScheduledTasks(taskId.ifBlank { null })
                     }.onFailure {
                         stop(applicationContext, notifyDone = false)
                     }
@@ -148,7 +142,7 @@ class AgentForegroundService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         manager?.cancel(ONGOING_ID)
         manager?.cancel(APPROVAL_ID)
-        actionExecutor.shutdownNow()
+        serviceScope.cancel()
         super.onDestroy()
     }
 

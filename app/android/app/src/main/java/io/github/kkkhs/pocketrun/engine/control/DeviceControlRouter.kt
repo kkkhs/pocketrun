@@ -145,15 +145,42 @@ internal class DeviceControlRouter private constructor(
     }
 
     override fun close() {
+        val oldTargets: List<DisplayTarget>
+        val previousListener: ((DisplayTarget) -> Unit)?
         synchronized(lock) {
             if (closed) return
+            oldTargets = listOf(virtualPort, accessibilityPort)
+                .mapNotNull { port ->
+                    (runCatching { port.snapshot() }.getOrNull()?.takeIf { it.isActiveTarget() }
+                        ?: runCatching { port.lastKnownTarget() }.getOrNull())
+                        ?.takeIf { it.isActiveTarget() }
+                }
+                .distinct()
+            previousListener = deathListener
             closed = true
             deathListener = null
         }
-        runCatching { virtualPort.setDeathListener(null) }
-        runCatching { accessibilityPort.setDeathListener(null) }
-        runCatching { (virtualPort as? Closeable)?.close() }
-        runCatching { (accessibilityPort as? Closeable)?.close() }
+        var closeFailure: Throwable? = null
+        try {
+            runCatching { virtualPort.setDeathListener(null) }
+            runCatching { accessibilityPort.setDeathListener(null) }
+            try {
+                (virtualPort as? Closeable)?.close()
+            } catch (error: Throwable) {
+                closeFailure = error
+            }
+            try {
+                (accessibilityPort as? Closeable)?.close()
+            } catch (error: Throwable) {
+                if (closeFailure == null) closeFailure = error else closeFailure.addSuppressed(error)
+            }
+        } finally {
+            for (target in oldTargets) {
+                _deathEvents.tryEmit(target)
+                runCatching { previousListener?.invoke(target) }
+            }
+        }
+        closeFailure?.let { throw it }
     }
 
     private fun portFor(expected: DisplayTarget): TaskHostDisplayPort {

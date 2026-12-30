@@ -2,17 +2,21 @@ package io.github.kkkhs.pocketrun
 
 import android.app.Application
 import android.os.Build
+import io.github.kkkhs.pocketrun.di.PocketRunAppContainer
 
 class MainApplication : Application() {
+    internal val container: PocketRunAppContainer by lazy {
+        PocketRunAppContainer(this)
+    }
+
     internal val runtime: PocketRunRuntime by lazy {
-        PocketRunRuntime(applicationContext)
+        PocketRunRuntime(container)
     }
 
     override fun onCreate() {
         super.onCreate()
         if (!isDisplayDemoProcess()) {
-            // Eagerly register DeviceControlRouter before UI starts.
-            runtime.adb.getBackendStatus()
+            container.initializeProcessComponents()
         }
     }
 

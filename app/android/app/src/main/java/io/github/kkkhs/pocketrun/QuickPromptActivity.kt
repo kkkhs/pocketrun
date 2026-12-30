@@ -107,16 +107,6 @@ class QuickPromptActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        isInForeground = true
-    }
-
-    override fun onPause() {
-        isInForeground = false
-        super.onPause()
-    }
-
     private fun extractSharedText(intent: Intent?): String {
         if (intent == null) return ""
         return when (intent.action) {
@@ -142,9 +132,6 @@ class QuickPromptActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PREFILL = "quick_prefill"
-        @Volatile
-        var isInForeground: Boolean = false
-            private set
     }
 }
 

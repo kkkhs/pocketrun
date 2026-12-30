@@ -42,6 +42,7 @@ internal data class AndroidHostReadiness(
 /** Actual Android/Linux adapters. No result is synthesized when a source capability is absent. */
 internal class AndroidTaskCapabilities(
     private val context: Context,
+    private val displayPort: TaskHostDisplayPort? = null,
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PocketRun-TaskHost")
     },
@@ -109,7 +110,7 @@ internal class AndroidTaskCapabilities(
 
     fun readiness(): AndroidHostReadiness {
         val linux = synchronized(lock) { linuxTarget }
-        val source = if (closeCoordinator.closing) null else TaskHostDisplayPortRegistry.current()
+        val source = if (closeCoordinator.closing) null else displayPort
         if (source is DeviceControlRouter) {
             val control = runCatching { source.readinessSnapshot() }.getOrNull()
             if (control != null) {
@@ -159,7 +160,7 @@ internal class AndroidTaskCapabilities(
     override fun currentDisplayTarget(): DisplayTarget {
         val unavailable = DisplayTarget(0L, -1, packageUid, backendReady = false, engineKind = DisplayEngineKind.NONE)
         if (closeCoordinator.closing) return unavailable
-        val source = TaskHostDisplayPortRegistry.current() ?: return unavailable
+        val source = displayPort ?: return unavailable
         return try {
             source.snapshot().takeIf { it.packageUid == packageUid && it.isActiveTarget() } ?: unavailable
         } catch (_: Exception) {
@@ -373,7 +374,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun prepareDisplay(expected: DisplayTarget, action: DisplayAction): OwnedExecution {
-        val port = TaskHostDisplayPortRegistry.current()
+        val port = displayPort
             ?: throw IllegalStateException("App-owned typed-Binder display backend is not ready.")
         check(port.snapshot() == expected && expected.packageUid == packageUid && expected.backendReady) {
             "Typed-Binder display target changed."
@@ -404,7 +405,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun currentDemoObservation(expected: DisplayTarget): DemoObservation {
-        val port = checkNotNull(TaskHostDisplayPortRegistry.current()) { "Owned Demo backend is unavailable." }
+        val port = checkNotNull(displayPort) { "Owned Demo backend is unavailable." }
         check(port.snapshot() == expected && expected.packageUid == packageUid)
         return port.observeDemo(expected)
     }
@@ -534,7 +535,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun prepareCompleteDisplay(expected: DisplayTarget, action: DisplayAction, skipInput: () -> Boolean): OwnedExecution {
-        val port = checkNotNull(TaskHostDisplayPortRegistry.current()) { "Owned Demo backend is unavailable." }
+        val port = checkNotNull(displayPort) { "Owned Demo backend is unavailable." }
         check(port.snapshot() == expected && expected.packageUid == packageUid && expected.backendReady)
         return DisplayExecution(port, expected, action, worker, skipInput)
     }

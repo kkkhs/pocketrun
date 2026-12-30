@@ -12,6 +12,7 @@ import io.github.kkkhs.pocketrun.CaptionOverlayState
 import io.github.kkkhs.pocketrun.PocketRunController
 import io.github.kkkhs.pocketrun.UiTreeSummaryFormatter
 import io.github.kkkhs.pocketrun.VoiceInputSession
+import io.github.kkkhs.pocketrun.VoiceReadAloudController
 import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
@@ -155,23 +156,21 @@ internal class ControllerLiveChatTurnPort(
 
 internal class AndroidLiveVoiceOutputPort(
     private val context: Context,
-    private val agent: PocketRunController,
+    private val voiceReadAloud: VoiceReadAloudController,
+    override val liveVoicePlayback: StateFlow<Boolean>,
 ) : LiveVoiceOutputPort {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var voiceSession: VoiceInputSession? = null
 
     override val speakingItemId: StateFlow<String?>
-        get() = agent.speakingItemId
-
-    override val liveVoicePlayback: StateFlow<Boolean>
-        get() = agent.liveVoicePlayback
+        get() = voiceReadAloud.speakingItemId
 
     override fun speak(itemId: String, text: String, onUnavailable: (String) -> Unit) {
-        agent.toggleSpeak(itemId, text, onUnavailable)
+        voiceReadAloud.toggleSpeak(itemId, text, onUnavailable)
     }
 
     override fun stopSpeaking() {
-        agent.stopSpeaking()
+        voiceReadAloud.stop()
     }
 
     override fun hasMicPermission(): Boolean =
@@ -211,9 +210,19 @@ internal class AndroidLiveVoiceOutputPort(
     }
 }
 
+/**
+ * No-op [LiveForegroundPort] used when [io.github.kkkhs.pocketrun.core.system.ForegroundNotificationCoordinator]
+ * centrally observes live-screen state and drives [AgentForegroundService].
+ */
+internal object NoOpLiveForegroundPort : LiveForegroundPort {
+    override fun setSessionActive(active: Boolean) = Unit
+    override fun startLiveScreen(title: String, body: String, withMicrophone: Boolean) = Unit
+    override fun stopLiveScreen(notifyDone: Boolean) = Unit
+}
+
 internal class AndroidLiveForegroundPort(
     private val context: Context,
-    private val onSessionActiveChanged: (Boolean) -> Unit,
+    private val onSessionActiveChanged: (Boolean) -> Unit = {},
 ) : LiveForegroundPort {
     override fun setSessionActive(active: Boolean) {
         onSessionActiveChanged(active)

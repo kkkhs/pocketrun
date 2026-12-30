@@ -1,22 +1,18 @@
 package io.github.kkkhs.pocketrun
 
-import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.util.Log
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import com.anthropic.models.messages.MessageParam
+import io.github.kkkhs.pocketrun.core.preferences.AppPreferencesRepository
+import io.github.kkkhs.pocketrun.core.system.ScheduledNotificationContext
+import io.github.kkkhs.pocketrun.core.system.SystemSettingsNavigator
+import io.github.kkkhs.pocketrun.di.AppForegroundTracker
 import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
 import io.github.kkkhs.pocketrun.engine.control.AppControlMode
+import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxCodec
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxItem
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxStore
@@ -51,14 +47,19 @@ import io.github.kkkhs.pocketrun.taskhost.ScheduledTaskStore
 import io.github.kkkhs.pocketrun.taskhost.SingleTaskContext
 import io.github.kkkhs.pocketrun.taskhost.TaskHost
 import io.github.kkkhs.pocketrun.taskhost.TaskHostBackendDeath
-import io.github.kkkhs.pocketrun.taskhost.TaskHostDisplayPortRegistry
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class ModelConfigUi(
@@ -102,11 +103,20 @@ enum class ThemePreference(val wireName: String, val label: String) {
  * Directly bridges ChatEngine, TaskHost, encrypted stores, and Android capabilities to Jetpack Compose
  * via push-driven StateFlows (zero 50ms JS bridge polling, zero JSON round-trips for streaming).
  */
-internal class PocketRunController(private val context: Context) : Closeable {
+internal class PocketRunController(
+    private val context: Context,
+    private val controlRouter: DeviceControlRouter,
+    private val preferences: AppPreferencesRepository,
+    private val accessibilityBridge: AccessibilityBridge,
+    private val foregroundTracker: AppForegroundTracker,
+    private val systemNavigator: SystemSettingsNavigator,
+    private val voiceReadAloud: VoiceReadAloudController,
+) : Closeable {
     private val memoryStore = MemoryStore(context)
     private val scheduledTaskStore = ScheduledTaskStore(context, onChanged = ::onScheduledTasksChanged)
     private val adapter = AndroidTaskCapabilities(
         context = context,
+        displayPort = controlRouter,
         scheduledTaskRepository = scheduledTaskStore,
         onRememberPreference = ::rememberPreferenceFromAgent,
     )
@@ -114,18 +124,18 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val task = SingleTaskContext(host)
     private val modelStore = ModelCredentialStore(context)
     private val modelSeedPrefs = context.getSharedPreferences("pocketrun_model_seed", Context.MODE_PRIVATE)
-    private val chatPrefs = context.getSharedPreferences("pocketrun_chat_prefs", Context.MODE_PRIVATE)
     private val conversationStore = ConversationStore(context)
     private val inboxStore = AgentInboxStore(context)
-    private val voiceReadAloud = VoiceReadAloudController(context)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-Controller") }
-    private val backendDeathWorker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-BackendDeath") }
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val listenersStarted = AtomicBoolean(false)
     @Volatile private var disposed = false
     @Volatile private var activeScheduledRun: ActiveScheduledRun? = null
-    @Volatile private var lastHandledClipHash: String = ""
+    @Volatile private var lastScheduledNotificationContext: ScheduledNotificationContext? = null
 
     private data class ActiveScheduledRun(
         val taskId: String,
+        val conversationId: String,
         val title: String,
         val previousApprovalMode: ChatApprovalMode,
         val isBackground: Boolean,
@@ -161,11 +171,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val _modelProfiles = MutableStateFlow<List<ModelProfileSummary>>(emptyList())
     val modelProfiles: StateFlow<List<ModelProfileSummary>> = _modelProfiles.asStateFlow()
 
-    private val _approvalMode = MutableStateFlow(
-        chatPrefs.getString(KEY_CHAT_APPROVAL_MODE, null)?.let(ChatApprovalMode::fromWireName)
-            ?: ChatApprovalMode.AUTO_SAFE,
-    )
-    val approvalMode: StateFlow<ChatApprovalMode> = _approvalMode.asStateFlow()
+    val approvalMode: StateFlow<ChatApprovalMode> = preferences.approvalMode
 
     private val _memory = MutableStateFlow(MemorySnapshot(revision = "0", notes = emptyList()))
     val memory: StateFlow<MemorySnapshot> = _memory.asStateFlow()
@@ -191,31 +197,22 @@ internal class PocketRunController(private val context: Context) : Closeable {
     )
     val readiness: StateFlow<AndroidHostReadiness> = _readiness.asStateFlow()
 
-    private val _themePreference = MutableStateFlow(
-        ThemePreference.fromWire(chatPrefs.getString(KEY_THEME_PREF, null)),
-    )
-    val themePreference: StateFlow<ThemePreference> = _themePreference.asStateFlow()
+    val themePreference: StateFlow<ThemePreference> = preferences.themePreference
 
-    private val _developerMode = MutableStateFlow(chatPrefs.getBoolean(KEY_DEVELOPER_MODE, false))
-    val developerMode: StateFlow<Boolean> = _developerMode.asStateFlow()
+    val developerMode: StateFlow<Boolean> = preferences.developerMode
 
-    val accessibilityState: StateFlow<AccessibilityServiceState> = AccessibilityBridge.processBridge.state
+    val accessibilityState: StateFlow<AccessibilityServiceState> = accessibilityBridge.state
 
-    private val _appControlMode = MutableStateFlow(
-        AppControlMode.fromWire(chatPrefs.getString(KEY_APP_CONTROL_MODE, null)),
-    )
-    val appControlMode: StateFlow<AppControlMode> = _appControlMode.asStateFlow()
+    val appControlMode: StateFlow<AppControlMode> = preferences.appControlMode
 
-    private val _showCursorOverlay = MutableStateFlow(chatPrefs.getBoolean(KEY_SHOW_CURSOR_OVERLAY, true))
-    val showCursorOverlay: StateFlow<Boolean> = _showCursorOverlay.asStateFlow()
+    val showCursorOverlay: StateFlow<Boolean> = preferences.showCursorOverlay
 
-    private val _showCaptionOverlay = MutableStateFlow(chatPrefs.getBoolean(KEY_SHOW_CAPTION_OVERLAY, true))
-    val showCaptionOverlay: StateFlow<Boolean> = _showCaptionOverlay.asStateFlow()
+    val showCaptionOverlay: StateFlow<Boolean> = preferences.showCaptionOverlay
 
-    private val _liveVoicePlayback = MutableStateFlow(chatPrefs.getBoolean(KEY_LIVE_VOICE_PLAYBACK, true))
-    val liveVoicePlayback: StateFlow<Boolean> = _liveVoicePlayback.asStateFlow()
+    val liveVoicePlayback: StateFlow<Boolean> = preferences.liveVoicePlayback
 
-    @Volatile internal var isLiveScreenActive: Boolean = false
+    private val _activeToolHint = MutableStateFlow<String?>(null)
+    internal val activeToolHint: StateFlow<String?> = _activeToolHint.asStateFlow()
 
     private val _bootstrapped = MutableStateFlow(false)
     val bootstrapped: StateFlow<Boolean> = _bootstrapped.asStateFlow()
@@ -237,12 +234,41 @@ internal class PocketRunController(private val context: Context) : Closeable {
         onLifecycleChange = ::onChatLifecycleChange,
         onStateChange = ::onChatStateChange,
     ).apply {
-        setApprovalMode(_approvalMode.value)
+        setApprovalMode(preferences.approvalMode.value)
     }
 
-    private val displayDeathRegistration = TaskHostDisplayPortRegistry.addDeathListener(::onDisplayDeath)
+    internal fun startControlRouterListeners() {
+        if (!listenersStarted.compareAndSet(false, true)) return
+        controllerScope.launch {
+            controlRouter.deathEvents.collect { target ->
+                onDisplayDeath(target)
+            }
+        }
+        controllerScope.launch {
+            preferences.approvalMode.collect { mode ->
+                chatEngine.setApprovalMode(mode)
+            }
+        }
+        controllerScope.launch {
+            preferences.appControlMode.collect {
+                if (!disposed) {
+                    _readiness.value = adapter.readiness()
+                }
+            }
+        }
+    }
+
+    internal fun scheduledNotificationContext(): ScheduledNotificationContext? =
+        activeScheduledRun?.let {
+            ScheduledNotificationContext(
+                conversationId = it.conversationId,
+                title = it.title,
+                isBackground = it.isBackground,
+            )
+        } ?: lastScheduledNotificationContext
 
     suspend fun bootstrap() = runSerialized {
+        startControlRouterListeners()
         seedBuildDefaultModelIfNeeded()
         refreshModelLocked()
         refreshConversationsLocked(selectFirstIfEmpty = true)
@@ -373,7 +399,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
         check(!disposed) { "对话模块已关闭。" }
         check(Build.VERSION.SDK_INT >= 26) { "需要 Android 8.0 及以上系统。" }
         seedBuildDefaultModelIfNeeded()
-        requestChatNotificationPermissionOnce(activity)
+        systemNavigator.requestChatNotificationPermissionOnce(activity, preferences)
         val credential = modelStore.load()
             ?: throw IllegalStateException("请先在「设置」中保存模型地址、模型名和 API Key。")
         val memorySelection = if (includeMemory) {
@@ -565,8 +591,15 @@ internal class PocketRunController(private val context: Context) : Closeable {
             chatEngine.setApprovalMode(ChatApprovalMode.AUTO_SAFE)
         }
         val deferred = CompletableDeferred<ChatRuntimeStatus>()
+        val notifContext = ScheduledNotificationContext(
+            conversationId = conversation.id,
+            title = scheduled.title,
+            isBackground = isBackground,
+        )
+        lastScheduledNotificationContext = notifContext
         activeScheduledRun = ActiveScheduledRun(
             taskId = scheduled.id,
+            conversationId = conversation.id,
             title = scheduled.title,
             previousApprovalMode = prevMode,
             isBackground = isBackground,
@@ -609,56 +642,36 @@ internal class PocketRunController(private val context: Context) : Closeable {
     }
 
     fun setApprovalMode(mode: ChatApprovalMode) {
-        chatPrefs.edit().putString(KEY_CHAT_APPROVAL_MODE, mode.wireName).apply()
+        preferences.setApprovalMode(mode)
         chatEngine.setApprovalMode(mode)
-        _approvalMode.value = mode
     }
 
     fun setThemePreference(pref: ThemePreference) {
-        chatPrefs.edit().putString(KEY_THEME_PREF, pref.wireName).apply()
-        _themePreference.value = pref
+        preferences.setThemePreference(pref)
     }
 
     fun setDeveloperMode(enabled: Boolean) {
-        chatPrefs.edit().putBoolean(KEY_DEVELOPER_MODE, enabled).apply()
-        _developerMode.value = enabled
+        preferences.setDeveloperMode(enabled)
     }
 
     fun setAppControlMode(mode: AppControlMode) {
-        chatPrefs.edit().putString(KEY_APP_CONTROL_MODE, mode.wire).apply()
-        _appControlMode.value = mode
+        preferences.setAppControlMode(mode)
         runCatching { worker.execute { if (!disposed) _readiness.value = adapter.readiness() } }
     }
 
     fun setShowCursorOverlay(enabled: Boolean) {
-        chatPrefs.edit().putBoolean(KEY_SHOW_CURSOR_OVERLAY, enabled).apply()
-        _showCursorOverlay.value = enabled
+        preferences.setShowCursorOverlay(enabled)
     }
 
     fun setShowCaptionOverlay(enabled: Boolean) {
-        chatPrefs.edit().putBoolean(KEY_SHOW_CAPTION_OVERLAY, enabled).apply()
-        _showCaptionOverlay.value = enabled
+        preferences.setShowCaptionOverlay(enabled)
     }
 
     fun setLiveVoicePlayback(enabled: Boolean) {
-        chatPrefs.edit().putBoolean(KEY_LIVE_VOICE_PLAYBACK, enabled).apply()
-        _liveVoicePlayback.value = enabled
+        preferences.setLiveVoicePlayback(enabled)
     }
 
-    fun openAccessibilitySettings(): Boolean {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrElse {
-            runCatching {
-                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                true
-            }.getOrDefault(false)
-        }
-    }
+    fun openAccessibilitySettings(): Boolean = systemNavigator.openAccessibilitySettings()
 
     suspend fun saveModelProfile(
         id: String,
@@ -826,118 +839,17 @@ internal class PocketRunController(private val context: Context) : Closeable {
         WorkspaceFileContentUi(read.relativePath, read.content, read.bytes, read.sha256)
     }
 
-    fun copyToClipboard(text: String): Boolean = runCatching {
-        val clipped = text.take(32_768)
-        lastHandledClipHash = clipDigest(clipped.trim())
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText("PocketRun", clipped))
-        true
-    }.getOrDefault(false)
+    fun copyToClipboard(text: String): Boolean = systemNavigator.copyToClipboard(text)
 
-    fun shareText(activity: Activity?, text: String): Boolean = runCatching {
-        val clean = text.trim().take(32_768)
-        if (clean.isEmpty()) return false
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, clean)
-        }
-        val chooser = Intent.createChooser(sendIntent, "分享内容").apply {
-            if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (activity != null) activity.startActivity(chooser) else context.startActivity(chooser)
-        true
-    }.getOrDefault(false)
+    fun shareText(activity: Activity?, text: String): Boolean = systemNavigator.shareText(activity, text)
 
-    fun peekClipboardSuggestion(): ClipboardSuggestion? = runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
-        if (!clipboard.hasPrimaryClip()) return null
-        val clip = clipboard.primaryClip ?: return null
-        if (clip.itemCount <= 0) return null
-        // Skip our own copied replies so copying an assistant message never suggests summarizing itself.
-        if (clip.description?.label?.toString() == "PocketRun") return null
-        val raw = clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-        if (raw.length < 14 || raw.length > 1_800) return null
-        val digest = clipDigest(raw)
-        if (digest == lastHandledClipHash) return null
-        val isSingleUrl = raw.startsWith("https://") && !raw.any { it.isWhitespace() } && raw.length <= 512
-        if (isSingleUrl) {
-            val host = runCatching { java.net.URI(raw).host?.removePrefix("www.") }.getOrNull().orEmpty()
-            val label = if (host.isNotBlank()) "总结刚复制的链接（$host）" else "总结刚复制的网页链接"
-            ClipboardSuggestion(
-                hash = digest,
-                isUrl = true,
-                label = label,
-                prompt = "请使用 web_fetch 读取并总结这个网页的核心要点：\n$raw",
-            )
-        } else if (raw.length >= 24) {
-            ClipboardSuggestion(
-                hash = digest,
-                isUrl = false,
-                label = "处理刚复制的内容（${raw.length}字）",
-                prompt = "请帮我提炼、整理或总结这段刚复制的内容：\n$raw",
-            )
-        } else {
-            null
-        }
-    }.getOrNull()
+    fun peekClipboardSuggestion(): ClipboardSuggestion? = systemNavigator.peekClipboardSuggestion()
 
-    fun dismissClipboardSuggestion(hash: String) {
-        if (hash.isNotBlank()) lastHandledClipHash = hash
-    }
+    fun dismissClipboardSuggestion(hash: String) = systemNavigator.dismissClipboardSuggestion(hash)
 
-    private fun clipDigest(text: String): String {
-        val bytes = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-        return bytes.take(8).joinToString("") { "%02x".format(it) }
-    }
+    fun openWirelessDebuggingSettings(): Boolean = systemNavigator.openWirelessDebuggingSettings()
 
-    fun openWirelessDebuggingSettings(): Boolean {
-        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP
-        val highlightArgs = Bundle().apply {
-            putString(EXTRA_FRAGMENT_ARG_KEY, KEY_WIRELESS_DEBUGGING)
-        }
-        val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-            .putExtra(EXTRA_FRAGMENT_ARG_KEY, KEY_WIRELESS_DEBUGGING)
-            .putExtra(EXTRA_SHOW_FRAGMENT_ARGUMENTS, highlightArgs)
-            .addFlags(flags)
-        val fallbackIntent = Intent(Settings.ACTION_SETTINGS).addFlags(flags)
-        return runCatching {
-            context.startActivity(devIntent)
-            true
-        }.getOrElse {
-            runCatching {
-                context.startActivity(fallbackIntent)
-                true
-            }.getOrDefault(false)
-        }
-    }
-
-    fun exitSplitScreenIfNeeded(activity: Activity?): Boolean {
-        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !activity.isInMultiWindowMode) {
-            return false
-        }
-        activity.runOnUiThread {
-            runCatching {
-                val homeIntent = Intent(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_HOME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val selfIntent = Intent(activity, MainActivity::class.java).apply {
-                    action = Intent.ACTION_MAIN
-                    addCategory(Intent.CATEGORY_LAUNCHER)
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
-                    )
-                }
-                activity.startActivities(arrayOf(homeIntent, selfIntent))
-            }
-        }
-        return true
-    }
+    fun exitSplitScreenIfNeeded(activity: Activity?): Boolean = systemNavigator.exitSplitScreenIfNeeded(activity)
 
     private fun onChatStateChange(status: ChatRuntimeStatus) {
         _chatRuntime.value = status
@@ -957,7 +869,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
                     val conv = status.conversationId?.let { runCatching { conversationStore.get(it) }.getOrNull() }
                     val lastAssistant = conv?.messages?.lastOrNull { it.role == "assistant" }
                     val assistantReply = lastAssistant?.text.orEmpty()
-                    val isBackground = !MainActivity.isInForeground && !QuickPromptActivity.isInForeground
+                    val isBackground = !foregroundTracker.inForeground.value
                     if (scheduled != null && activeScheduledRun === scheduled) {
                         activeScheduledRun = null
                         chatEngine.setApprovalMode(scheduled.previousApprovalMode)
@@ -1028,80 +940,14 @@ internal class PocketRunController(private val context: Context) : Closeable {
     }
 
     private fun onChatLifecycleChange(phase: ChatPhase, detail: String?, stepsCount: Int) {
-        if (isLiveScreenActive) return
-        val isBackground = !MainActivity.isInForeground && !QuickPromptActivity.isInForeground
-        val scheduled = activeScheduledRun
-        val runningTitle = if (scheduled != null) "定时助手「${scheduled.title}」" else "PocketRun 正在运行"
-        val currentConvId = chatEngine.state().conversationId
-        when (phase) {
-            ChatPhase.STREAMING -> {
-                val body = if (stepsCount > 0) "已完成 $stepsCount 步，正在整理回复…" else "正在思考并生成回复…"
-                AgentForegroundService.update(context, runningTitle, body, steps = stepsCount)
-            }
-            ChatPhase.TOOL_EXECUTING -> {
-                val action = when {
-                    detail?.startsWith("web.") == true -> "正在联网检索最新信息…"
-                    detail?.startsWith("schedule.") == true -> "正在配置定时助手任务…"
-                    detail?.startsWith("app.") == true -> "正在手机分身中操作应用…"
-                    detail?.startsWith("workspace.") == true -> "正在处理你的文件…"
-                    detail?.startsWith("linux.") == true -> "正在执行本机任务…"
-                    else -> "正在执行第 ${stepsCount + 1} 步操作…"
-                }
-                AgentForegroundService.update(context, runningTitle, action, steps = stepsCount)
-            }
-            ChatPhase.WAITING_APPROVAL -> {
-                val pending = chatEngine.state().pendingApproval
-                val summary = if (pending != null) {
-                    "${pending.tool} · ${pending.argumentsSummary.ifBlank { pending.target }}"
-                } else {
-                    "点击返回 PocketRun 确认下一步操作"
-                }
-                AgentForegroundService.update(
-                    context = context,
-                    title = "需要你的确认",
-                    body = summary,
-                    steps = stepsCount,
-                    approvalNonce = pending?.requestNonce,
-                    approvalSummary = summary,
-                )
-            }
-            ChatPhase.COMPLETED -> {
-                val preview = detail?.replace('\n', ' ')?.trim()?.take(100).orEmpty()
-                val doneTitle = if (scheduled != null) "定时简报「${scheduled.title}」已送达" else "PocketRun 任务已完成"
-                AgentForegroundService.stop(
-                    context,
-                    notifyDone = isBackground || scheduled?.isBackground == true,
-                    title = doneTitle,
-                    body = preview.ifBlank { "点击查看回复详情" },
-                    conversationId = currentConvId,
-                )
-            }
-            ChatPhase.FAILED, ChatPhase.BUDGET_EXHAUSTED -> {
-                val failTitle = if (scheduled != null) "定时任务「${scheduled.title}」未完成" else "任务已暂停"
-                AgentForegroundService.stop(
-                    context,
-                    notifyDone = isBackground || scheduled?.isBackground == true,
-                    title = failTitle,
-                    body = detail?.take(60).orEmpty().ifBlank { "点击返回查看原因" },
-                    conversationId = currentConvId,
-                )
-            }
-            ChatPhase.CANCELLED, ChatPhase.CLOSED, ChatPhase.IDLE -> {
-                AgentForegroundService.stop(context, notifyDone = false)
-            }
-        }
+        _activeToolHint.value = if (phase == ChatPhase.TOOL_EXECUTING) detail else null
     }
 
     private fun onDisplayDeath(target: DisplayTarget) {
         if (disposed) return
-        runCatching {
-            backendDeathWorker.execute {
-                if (disposed) return@execute
-                val binding = TaskHostBackendDeath.binding(host.state(), target) ?: return@execute
-                host.onBackendDeath(binding.requestNonce, binding.backendEpoch)
-                _readiness.value = adapter.readiness()
-            }
-        }
+        val binding = TaskHostBackendDeath.binding(host.state(), target) ?: return
+        host.onBackendDeath(binding.requestNonce, binding.backendEpoch)
+        _readiness.value = adapter.readiness()
     }
 
     private fun refreshModelLocked() {
@@ -1160,27 +1006,6 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     private fun refreshInboxLocked() {
         _inboxItems.value = runCatching { inboxStore.list() }.getOrDefault(emptyList())
-    }
-
-    private fun requestChatNotificationPermissionOnce(activity: Activity?) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        if (chatPrefs.getBoolean(KEY_ASKED_NOTIFICATION_PERM, false)) return
-        if (activity == null) return
-        chatPrefs.edit().putBoolean(KEY_ASKED_NOTIFICATION_PERM, true).apply()
-        activity.runOnUiThread {
-            runCatching {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQ_CHAT_NOTIFICATIONS,
-                )
-            }
-        }
     }
 
     private fun seedBuildDefaultModelIfNeeded() {
@@ -1262,15 +1087,12 @@ internal class PocketRunController(private val context: Context) : Closeable {
 
     override fun close() {
         disposed = true
-        voiceReadAloud.close()
-        AgentForegroundService.stop(context, notifyDone = false)
+        controllerScope.cancel()
         chatEngine.close()
         conversationStore.close()
         memoryStore.close()
         scheduledTaskStore.close()
         inboxStore.close()
-        displayDeathRegistration.close()
-        backendDeathWorker.shutdownNow()
         task.close()
         if (host.state().cleanupState != CleanupState.UNPROVEN) adapter.close()
         worker.shutdown()
@@ -1280,18 +1102,6 @@ internal class PocketRunController(private val context: Context) : Closeable {
         private const val TAG = "PocketRunController"
         private const val KEY_USER_CLEARED_MODEL = "user_cleared_model"
         private const val KEY_LAST_SEEDED_TARGET = "last_seeded_target"
-        private const val KEY_CHAT_APPROVAL_MODE = "chat_approval_mode"
-        private const val KEY_DEVELOPER_MODE = "developer_mode"
-        private const val KEY_APP_CONTROL_MODE = "app_control_mode"
-        private const val KEY_SHOW_CURSOR_OVERLAY = "show_cursor_overlay"
-        private const val KEY_SHOW_CAPTION_OVERLAY = "show_caption_overlay"
-        private const val KEY_LIVE_VOICE_PLAYBACK = "live_voice_playback"
-        private const val KEY_THEME_PREF = "theme_pref"
-        private const val KEY_ASKED_NOTIFICATION_PERM = "asked_notification_perm"
-        private const val REQ_CHAT_NOTIFICATIONS = 10043
-        private const val EXTRA_FRAGMENT_ARG_KEY = ":settings:fragment_args_key"
-        private const val EXTRA_SHOW_FRAGMENT_ARGUMENTS = ":settings:show_fragment_args"
-        private const val KEY_WIRELESS_DEBUGGING = "toggle_adb_wireless"
         private const val MAX_IMPORT_TEXT_BYTES = 12 * 1024
 
         internal fun sanitizeWorkspaceFileName(rawName: String, fallbackPrefix: String = "note"): String {

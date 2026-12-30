@@ -13,7 +13,6 @@ import io.github.kkkhs.pocketrun.engine.control.AppControlMode
 import io.github.kkkhs.pocketrun.engine.control.BaseDisplayControlPort
 import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
 import io.github.kkkhs.pocketrun.engine.control.VirtualDisplayControlBackend
-import io.github.kkkhs.pocketrun.taskhost.TaskHostDisplayPortRegistry
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
@@ -55,28 +54,28 @@ data class AdbDiscoveryUiSnapshot(
  * Pure-Kotlin wireless ADB, NSD discovery, privileged UID 2000 backend and virtual display controller,
  * exposing direct coroutine and StateFlow access.
  */
-class AdbController(
+class AdbController internal constructor(
     private val context: Context,
-    controlModeProvider: () -> AppControlMode = { AppControlMode.AUTO },
+    accessibilityBridge: AccessibilityBridge = AccessibilityBridge(),
+    controlModeFlow: StateFlow<AppControlMode> = MutableStateFlow(AppControlMode.AUTO),
     showCursorProvider: () -> Boolean = { true },
 ) : Closeable {
     private val lock = Any()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-AdbWorker") }
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "PocketRun-AdbTimer") }
     val backend = PrivilegedBackendController(context)
-    internal val controlRouter: DeviceControlRouter = DeviceControlRouter.withModeProvider(
+    internal val controlRouter: DeviceControlRouter = DeviceControlRouter(
         virtualPort = BaseDisplayControlPort(
             backend = VirtualDisplayControlBackend(backend, context.packageName),
         ),
         accessibilityPort = BaseDisplayControlPort(
             backend = AccessibilityControlBackend(
-                bridge = AccessibilityBridge.processBridge,
+                bridge = accessibilityBridge,
                 showCursorProvider = showCursorProvider,
             ),
         ),
-        modeProvider = controlModeProvider,
+        modeFlow = controlModeFlow,
     )
-    private val taskHostDisplayRegistration = TaskHostDisplayPortRegistry.install(controlRouter)
 
     private var active: Operation? = null
     private var backendBusy = false
@@ -646,7 +645,7 @@ class AdbController(
 
     override fun close() {
         runCatching { AdbDiscoveryCoordinator.stopDiscovery(UI_DISCOVERY_OWNER) }
-        taskHostDisplayRegistration.close()
+        runCatching { controlRouter.close() }
         synchronized(lock) {
             disposed = true
             backendGeneration++

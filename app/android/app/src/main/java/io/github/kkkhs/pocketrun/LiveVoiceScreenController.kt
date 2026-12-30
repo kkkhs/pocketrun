@@ -1,12 +1,5 @@
 package io.github.kkkhs.pocketrun
 
-import android.content.Context
-import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
-import io.github.kkkhs.pocketrun.engine.live.AndroidLiveForegroundPort
-import io.github.kkkhs.pocketrun.engine.live.AndroidLiveVoiceOutputPort
-import io.github.kkkhs.pocketrun.engine.live.BridgeLiveOverlayPort
-import io.github.kkkhs.pocketrun.engine.live.BridgeLiveScreenCapturePort
-import io.github.kkkhs.pocketrun.engine.live.ControllerLiveChatTurnPort
 import io.github.kkkhs.pocketrun.engine.live.LiveChatTurnPort
 import io.github.kkkhs.pocketrun.engine.live.LiveForegroundPort
 import io.github.kkkhs.pocketrun.engine.live.LiveOverlayPort
@@ -45,20 +38,6 @@ internal class LiveVoiceScreenController(
     private val captureDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val timings: LiveScreenTimings = LiveScreenTimings(),
 ) : RealtimeSessionTransport {
-    constructor(
-        context: Context,
-        agent: PocketRunController,
-        bridge: AccessibilityBridge = AccessibilityBridge.processBridge,
-    ) : this(
-        capturePort = BridgeLiveScreenCapturePort(bridge),
-        overlayPort = BridgeLiveOverlayPort(bridge, agent.showCaptionOverlay),
-        chatTurnPort = ControllerLiveChatTurnPort(agent),
-        voicePort = AndroidLiveVoiceOutputPort(context, agent),
-        foregroundPort = AndroidLiveForegroundPort(context) { isActive ->
-            agent.isLiveScreenActive = isActive
-        },
-    )
-
     override val mode: RealtimeTransportMode = RealtimeTransportMode.MULTIMODAL_TURN
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)

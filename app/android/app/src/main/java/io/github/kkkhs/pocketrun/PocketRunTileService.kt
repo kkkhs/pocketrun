@@ -41,11 +41,11 @@ class PocketRunTileService : TileService() {
     private fun refreshTile() {
         val tile = qsTile ?: return
         val app = application as? MainApplication
-        val runtime = app?.runtime
-        val chat = runtime?.agent?.chatRuntime?.value
-        val displayReady = runtime?.agent?.readiness?.value?.displayReady == true
-        val liveActive = runtime?.liveScreen?.state?.value?.active == true
-        val a11yReady = runtime?.agent?.accessibilityState?.value?.connected == true
+        val container = app?.container
+        val chat = container?.agent?.chatRuntime?.value
+        val displayReady = container?.agent?.readiness?.value?.displayReady == true
+        val liveActive = container?.liveScreen?.state?.value?.active == true
+        val a11yReady = container?.accessibilityBridge?.state?.value?.connected == true
 
         val isRunning = chat?.phase in setOf(ChatPhase.STREAMING, ChatPhase.TOOL_EXECUTING, ChatPhase.WAITING_APPROVAL)
         tile.label = "PocketRun"

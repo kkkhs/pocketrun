@@ -44,7 +44,8 @@ internal data class LaunchConfirmation(
  * smooth gestures with visual pointer ripples, floating live captions, and foreground launch verification.
  */
 class PocketRunAccessibilityService : AccessibilityService() {
-    private val bridge: AccessibilityBridge = AccessibilityBridge.processBridge
+    @Volatile
+    private var attachedBridge: AccessibilityBridge? = null
     private val screenshotExecutor = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-A11yShot") }
     private var cursorOverlay: CursorOverlayWindow? = null
     private var captionOverlay: CaptionOverlayWindow? = null
@@ -80,11 +81,16 @@ class PocketRunAccessibilityService : AccessibilityService() {
         override fun dismissOverlays() = this@PocketRunAccessibilityService.dismissOverlays()
     }
 
+    private fun resolveBridge(): AccessibilityBridge? =
+        attachedBridge ?: (application as? MainApplication)?.container?.accessibilityBridge
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         cursorOverlay = CursorOverlayWindow(this)
         captionOverlay = CaptionOverlayWindow(this)
-        bridge.attach(controlDriver)
+        val bridge = (application as? MainApplication)?.container?.accessibilityBridge
+        attachedBridge = bridge
+        bridge?.attach(controlDriver)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -93,7 +99,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
             val pkg = event.packageName?.toString()?.trim().orEmpty()
             if (pkg.isNotEmpty() && pkg != "com.android.systemui") {
                 val (w, h) = currentScreenSize()
-                bridge.onWindowStateChanged(controlDriver, pkg, w, h)
+                resolveBridge()?.onWindowStateChanged(controlDriver, pkg, w, h)
                 synchronized(watchLock) {
                     if (launchWatchPackage != null && pkg == launchWatchPackage) {
                         launchWatchLatch?.countDown()
@@ -123,7 +129,8 @@ class PocketRunAccessibilityService : AccessibilityService() {
         runCatching { captionOverlay?.dismiss() }
         cursorOverlay = null
         captionOverlay = null
-        bridge.detach(controlDriver)
+        attachedBridge?.detach(controlDriver)
+        attachedBridge = null
     }
 
     internal fun updateCaptionOverlay(state: CaptionOverlayState) {
@@ -153,7 +160,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
                 pkg
             }
             .orEmpty()
-        return fromWindows.ifBlank { bridge.state.value.foregroundPackage }
+        return fromWindows.ifBlank { resolveBridge()?.state?.value?.foregroundPackage.orEmpty() }
     }
 
     internal fun captureScreenAttachment(): ChatImageAttachment? =

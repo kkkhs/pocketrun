@@ -57,16 +57,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        isInForeground = true
         val runtime = (application as MainApplication).runtime
         lifecycleScope.launch {
             runCatching { runtime.agent.refreshReadiness() }
         }
-    }
-
-    override fun onPause() {
-        isInForeground = false
-        super.onPause()
     }
 
     companion object {
@@ -75,9 +69,5 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_CONVERSATION_ID = "open_conversation_id"
         const val ACTION_OPEN_PHONE_TWIN = "io.github.kkkhs.pocketrun.OPEN_PHONE_TWIN"
         const val ACTION_OPEN_TASKS = "io.github.kkkhs.pocketrun.OPEN_TASKS"
-
-        @Volatile
-        var isInForeground: Boolean = false
-            private set
     }
 }

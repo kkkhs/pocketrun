@@ -144,12 +144,4 @@ internal class AccessibilityBridge(initialEpoch: Long = 100L) {
             runCatching { driver.dismissOverlays() }
         }
     }
-
-    companion object {
-        /**
-         * Narrow process bridge connecting PocketRunAccessibilityService to control/live engines
-         * prior to Phase 3's AppContainer wiring.
-         */
-        val processBridge: AccessibilityBridge = AccessibilityBridge()
-    }
 }
