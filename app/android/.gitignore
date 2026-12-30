@@ -1,0 +1,5 @@
+# Release signing secrets (never commit; tracked app/debug.keystore is retained for debug builds only).
+*.jks
+release.keystore
+keystore.properties
+!app/debug.keystore

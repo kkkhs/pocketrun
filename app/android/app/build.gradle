@@ -9,6 +9,50 @@ def requestedAbis = (
         ?: "arm64-v8a"
 ).toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
 
+def localProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def resolveDebugModelOpt = { String gradleKey, String propKey, String fallback = "" ->
+    def cli = project.findProperty(gradleKey)?.toString()
+    if (cli != null && !cli.trim().isEmpty()) return cli.trim()
+    def fromFile = localProps.getProperty(propKey)
+    return fromFile != null ? fromFile.trim() : fallback
+}
+def escapeJava = { String v ->
+    "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "") + "\""
+}
+def resolveReleaseSigningOpt = { String envKey, String propKey ->
+    def fromEnv = System.getenv(envKey)
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) return fromEnv.trim()
+    def fromFile = localProps.getProperty(propKey)
+    return (fromFile != null && !fromFile.trim().isEmpty()) ? fromFile.trim() : null
+}
+def resolveReleaseStoreFile = { String rawPath ->
+    if (rawPath == null) return null
+    def direct = new File(rawPath)
+    if (direct.isAbsolute()) return direct
+    def fromRoot = rootProject.file(rawPath)
+    if (fromRoot.isFile() && fromRoot.canRead()) return fromRoot
+    return project.file(rawPath)
+}
+
+def releaseStoreFilePath = resolveReleaseSigningOpt("POCKETRUN_RELEASE_STORE_FILE", "pocketrun.releaseStoreFile")
+def releaseStorePassword = resolveReleaseSigningOpt("POCKETRUN_RELEASE_STORE_PASSWORD", "pocketrun.releaseStorePassword")
+def releaseKeyAlias = resolveReleaseSigningOpt("POCKETRUN_RELEASE_KEY_ALIAS", "pocketrun.releaseKeyAlias")
+def releaseKeyPassword = resolveReleaseSigningOpt("POCKETRUN_RELEASE_KEY_PASSWORD", "pocketrun.releaseKeyPassword")
+def releaseStoreFileObj = resolveReleaseStoreFile(releaseStoreFilePath)
+def hasValidReleaseSigning = (
+    releaseStoreFileObj != null &&
+    releaseStoreFileObj.isFile() &&
+    releaseStoreFileObj.canRead() &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+)
+def requireReleaseSigning = project.findProperty("pocketrunRequireReleaseSigning")?.toString()?.trim()?.equalsIgnoreCase("true") ?: false
+
 android {
     buildFeatures {
         aidl true
@@ -55,27 +99,6 @@ android {
                 abiFilters.addAll(requestedAbis)
             }
         }
-
-        // Optional build-time default model for internal test builds (read from gitignored
-        // local.properties or -P flags; empty in production builds so full-screen OOBE runs).
-        def localProps = new Properties()
-        def localPropsFile = rootProject.file("local.properties")
-        if (localPropsFile.exists()) {
-            localPropsFile.withInputStream { localProps.load(it) }
-        }
-        def resolveOpt = { String gradleKey, String propKey, String fallback = "" ->
-            def cli = project.findProperty(gradleKey)?.toString()
-            if (cli != null && !cli.trim().isEmpty()) return cli.trim()
-            def fromFile = localProps.getProperty(propKey)
-            return fromFile != null ? fromFile.trim() : fallback
-        }
-        def escapeJava = { String v ->
-            "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "") + "\""
-        }
-        buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_ENDPOINT", escapeJava(resolveOpt("pocketrunDefaultModelEndpoint", "pocketrun.defaultModelEndpoint"))
-        buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_NAME", escapeJava(resolveOpt("pocketrunDefaultModelName", "pocketrun.defaultModelName"))
-        buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_API_KEY", escapeJava(resolveOpt("pocketrunDefaultModelApiKey", "pocketrun.defaultModelApiKey"))
-        buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_PROTOCOL", escapeJava(resolveOpt("pocketrunDefaultModelProtocol", "pocketrun.defaultModelProtocol", "openai"))
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -91,21 +114,50 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasValidReleaseSigning) {
+            release {
+                storeFile releaseStoreFileObj
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
             manifestPlaceholders = [usesCleartextTraffic: "true"]
+            // Optional build-time default model for internal debug builds (read from gitignored
+            // local.properties or -P flags; never injected into release builds).
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_ENDPOINT", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelEndpoint", "pocketrun.defaultModelEndpoint"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_NAME", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelName", "pocketrun.defaultModelName"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_API_KEY", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelApiKey", "pocketrun.defaultModelApiKey"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_PROTOCOL", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelProtocol", "pocketrun.defaultModelProtocol", "openai"))
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            signingConfig signingConfigs.debug
+            // Release builds never fall back to debug keystore; without explicit release signing
+            // credentials, Gradle produces app-release-unsigned.apk.
+            signingConfig = hasValidReleaseSigning ? signingConfigs.release : null
             manifestPlaceholders = [usesCleartextTraffic: "false"]
             minifyEnabled enableProguardInReleaseBuilds
             shrinkResources enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // Production builds must never bundle default model credentials from local.properties or -P.
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_ENDPOINT", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_NAME", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_API_KEY", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_PROTOCOL", "\"\""
         }
     }
+}
+
+if (requireReleaseSigning && !hasValidReleaseSigning) {
+    throw new GradleException(
+        "Release signing is required (-PpocketrunRequireReleaseSigning=true), but valid release signing credentials " +
+        "(POCKETRUN_RELEASE_STORE_FILE / POCKETRUN_RELEASE_STORE_PASSWORD / POCKETRUN_RELEASE_KEY_ALIAS / POCKETRUN_RELEASE_KEY_PASSWORD " +
+        "or local.properties pocketrun.releaseStoreFile / pocketrun.releaseStorePassword / pocketrun.releaseKeyAlias / pocketrun.releaseKeyPassword " +
+        "with a readable keystore file) are missing."
+    )
 }
 
 configurations.configureEach {

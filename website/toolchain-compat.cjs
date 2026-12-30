@@ -5,6 +5,22 @@ const path = require('node:path');
 const {createRequire} = require('node:module');
 const {pathToFileURL} = require('node:url');
 
+function readPkgVersion(parentRequire, pkgName) {
+  let dir = path.dirname(parentRequire.resolve(pkgName));
+  while (true) {
+    const candidate = path.join(dir, 'package.json');
+    if (fs.existsSync(candidate)) {
+      const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (pkg.name === pkgName) return pkg.version;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      throw new Error(`Could not locate package.json for ${pkgName}`);
+    }
+    dir = parent;
+  }
+}
+
 // Scoped overrides fix upstream advisories without changing Docusaurus.
 // Their parent ranges lag patched roots; check the APIs those parents use.
 (async () => {
@@ -12,6 +28,18 @@ const {pathToFileURL} = require('node:url');
   const copyRequire = createRequire(require.resolve('copy-webpack-plugin/package.json'));
   const cssRequire = createRequire(require.resolve('css-minimizer-webpack-plugin/package.json'));
   const sockRequire = createRequire(require.resolve('sockjs/package.json'));
+  const fayeRequire = createRequire(sockRequire.resolve('faye-websocket/package.json'));
+  const execaRequire = createRequire(coreRequire.resolve('execa/package.json'));
+  const wdsRequire = createRequire(coreRequire.resolve('webpack-dev-server/package.json'));
+  const htmlWebpackRequire = createRequire(coreRequire.resolve('html-webpack-plugin/package.json'));
+  const prettyErrorRequire = createRequire(htmlWebpackRequire.resolve('pretty-error/package.json'));
+  const renderkidRequire = createRequire(prettyErrorRequire.resolve('renderkid/package.json'));
+  const svgrRequire = createRequire(require.resolve('@docusaurus/plugin-svgr/package.json'));
+  const svgrWebpackRequire = createRequire(svgrRequire.resolve('@svgr/webpack/package.json'));
+  const svgoPluginRequire = createRequire(svgrWebpackRequire.resolve('@svgr/plugin-svgo/package.json'));
+  const svgoRequire = createRequire(svgoPluginRequire.resolve('svgo/package.json'));
+  const svgoCssSelectRequire = createRequire(svgoRequire.resolve('css-select'));
+  const cheerioRequire = createRequire(require.resolve('cheerio'));
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pocketrun-toolchain-'));
   try {
     assert.equal(coreRequire('tinypool/package.json').version, '2.1.2');
@@ -82,10 +110,66 @@ const {pathToFileURL} = require('node:url');
       },
     }));
     assert.equal(result.outputs[0].code, 'a{color:blue}');
+
     require('sockjs');
     assert.equal(sockRequire('uuid/package.json').version, '11.1.1');
     assert.match(sockRequire('uuid').v4(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    console.log('Toolchain compatibility passed: pooled SSG API, copy cache, CSS worker options, SockJS UUID v4.');
+
+    // websocket-driver@0.8.3 via sockjs and faye-websocket
+    assert.equal(readPkgVersion(sockRequire, 'websocket-driver'), '0.8.3');
+    assert.equal(readPkgVersion(fayeRequire, 'websocket-driver'), '0.8.3');
+    const wsServerDriver = sockRequire('websocket-driver').server();
+    assert.equal(typeof wsServerDriver.start, 'function');
+    assert.equal(typeof wsServerDriver.text, 'function');
+
+    // cross-spawn@7.1.2 via execa
+    assert.equal(readPkgVersion(execaRequire, 'cross-spawn'), '7.1.2');
+    const crossSpawnResult = execaRequire('cross-spawn').sync(
+      process.execPath,
+      ['-e', 'process.stdout.write("cross-spawn-ok")'],
+      {encoding: 'utf8'},
+    );
+    assert.equal(crossSpawnResult.status, 0);
+    assert.equal(crossSpawnResult.stdout, 'cross-spawn-ok');
+
+    // http-proxy-middleware@2.0.12 via webpack-dev-server
+    assert.equal(readPkgVersion(wdsRequire, 'http-proxy-middleware'), '2.0.12');
+    const proxyMiddleware = wdsRequire('http-proxy-middleware').createProxyMiddleware({
+      target: 'http://127.0.0.1:8080',
+      changeOrigin: false,
+      logLevel: 'silent',
+    });
+    assert.equal(typeof proxyMiddleware, 'function');
+
+    // pretty-error -> renderkid -> css-select@7.0.0 -> domutils@4.1.2
+    assert.equal(readPkgVersion(renderkidRequire, 'css-select'), '7.0.0');
+    const renderkidCssSelectRequire = createRequire(renderkidRequire.resolve('css-select'));
+    assert.equal(readPkgVersion(renderkidCssSelectRequire, 'domutils'), '4.1.2');
+    const PrettyError = htmlWebpackRequire('pretty-error');
+    const renderedError = new PrettyError().render(new Error('toolchain pretty-error probe'));
+    assert.match(renderedError, /toolchain pretty-error probe/);
+    const htmlWebpackErrors = htmlWebpackRequire('./lib/errors.js');
+    assert.match(
+      htmlWebpackErrors(new Error('toolchain html-webpack-plugin probe'), temp).toString(),
+      /toolchain html-webpack-plugin probe/,
+    );
+
+    // svgo -> css-select -> domutils@4.1.2 (exercised by @docusaurus/plugin-svgr)
+    assert.equal(readPkgVersion(svgoCssSelectRequire, 'domutils'), '4.1.2');
+    const optimizedSvg = svgoPluginRequire('svgo').optimize(
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:red}</style><rect class="a" width="10" height="10"/></svg>',
+    );
+    assert.match(optimizedSvg.data, /fill:red/);
+
+    // Unused transitive blog-feed dependency (@docusaurus/theme-classic -> plugin-content-blog -> cheerio)
+    assert.equal(readPkgVersion(cheerioRequire, 'parse5'), '8.1.1');
+    assert.equal(readPkgVersion(cheerioRequire, 'domutils'), '4.1.2');
+
+    console.log(
+      'Toolchain compatibility passed: pooled SSG API, copy cache, CSS worker options, ' +
+      'SockJS UUID v4 / websocket-driver 0.8.3, cross-spawn 7.1.2, http-proxy-middleware 2.0.12, ' +
+      'pretty-error/renderkid + svgo with domutils 4.1.2, parse5 8.1.1.',
+    );
   } finally {
     fs.rmSync(temp, {recursive: true, force: true});
   }
