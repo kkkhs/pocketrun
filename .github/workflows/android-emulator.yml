@@ -1,0 +1,151 @@
+name: Android Emulator Instrumented Tests (API 36 KVM)
+
+on:
+  push:
+    branches: [main]
+    # Note: GitHub Actions evaluates `paths` only for branch pushes; tag pushes always match.
+    tags: ['chapter-*', 'v*']
+    paths: ['app/**', '.github/workflows/android-emulator.yml']
+  pull_request:
+    types: [labeled, synchronize]
+    paths: ['app/**', '.github/workflows/android-emulator.yml']
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      run_arm64_proot:
+        description: 'Run ARM64 PRoot/Alpine instrumentation suite on macOS Apple Silicon'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator-x86_64:
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'run-emulator')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Setup Java
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle
+            app/android/gradle/libs.versions.toml
+            app/android/gradle/wrapper/gradle-wrapper.properties
+            app/android/app/gradle.lockfile
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+      - name: Run API 36 KVM instrumented tests (ABI-agnostic & Compose real-screen)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: app/android
+          script: |
+            set +e
+            CLASSES=(
+              io.github.kkkhs.pocketrun.Chapter6WorkspaceIntegrationTest
+              io.github.kkkhs.pocketrun.Chapter10ContextIntegrationTest
+              io.github.kkkhs.pocketrun.Chapter11CredentialStoreTest
+              io.github.kkkhs.pocketrun.Chapter11SdkRuntimeTest
+              io.github.kkkhs.pocketrun.Chapter12MemoryStoreTest
+              io.github.kkkhs.pocketrun.Chapter13TaskJournalTest
+              io.github.kkkhs.pocketrun.Chapter13WorkspaceIntegrationTest
+              io.github.kkkhs.pocketrun.ComposeEmulatorSmokeTest
+            )
+            TEST_CLASSES=$(IFS=,; echo "${CLASSES[*]}")
+            ./gradlew :app:connectedDebugAndroidTest \
+              -PpocketrunAbis=x86_64 \
+              -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASSES" \
+              --max-workers=2 --no-daemon --console=plain
+            TEST_EXIT=$?
+            mkdir -p app/build/outputs/emulator-screenshots
+            adb pull /sdcard/Android/data/io.github.kkkhs.pocketrun/cache/emulator-screenshots/. app/build/outputs/emulator-screenshots/ || true
+            ls -la app/build/outputs/emulator-screenshots/ || true
+            exit $TEST_EXIT
+      - name: Upload test reports and real-screen screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-api36-x86_64-artifacts
+          retention-days: 14
+          path: |
+            app/android/app/build/reports/androidTests/connected/
+            app/android/app/build/outputs/androidTest-results/connected/
+            app/android/app/build/outputs/emulator-screenshots/
+
+  emulator-arm64-proot:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_arm64_proot == true) ||
+      startsWith(github.ref, 'refs/tags/chapter-') ||
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Setup Java
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle
+            app/android/gradle/libs.versions.toml
+            app/android/gradle/wrapper/gradle-wrapper.properties
+            app/android/app/gradle.lockfile
+      - name: Run API 36 Apple Silicon HVF instrumented tests (ARM64 PRoot/Alpine)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: arm64-v8a
+          profile: pixel_6
+          disk-size: 4096M
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: app/android
+          script: |
+            CLASSES=(
+              io.github.kkkhs.pocketrun.Chapter7LinuxDemoTest
+              io.github.kkkhs.pocketrun.Chapter7LifecycleIntegrationTest
+              io.github.kkkhs.pocketrun.Chapter7RuntimeProbeTest
+              io.github.kkkhs.pocketrun.Chapter9TaskHostIntegrationTest
+            )
+            TEST_CLASSES=$(IFS=,; echo "${CLASSES[*]}")
+            ./gradlew :app:connectedDebugAndroidTest \
+              -PpocketrunAbis=arm64-v8a \
+              -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASSES" \
+              --max-workers=2 --no-daemon --console=plain
+      - name: Upload ARM64 PRoot test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-api36-arm64-proot-artifacts
+          retention-days: 14
+          path: |
+            app/android/app/build/reports/androidTests/connected/
+            app/android/app/build/outputs/androidTest-results/connected/
