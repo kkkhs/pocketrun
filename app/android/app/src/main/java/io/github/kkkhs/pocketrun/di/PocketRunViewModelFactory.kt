@@ -2,6 +2,12 @@ package io.github.kkkhs.pocketrun.di
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import io.github.kkkhs.pocketrun.ui.feature.chat.AndroidChatMediaPort
+import io.github.kkkhs.pocketrun.ui.feature.chat.ChatViewModel
+import io.github.kkkhs.pocketrun.ui.feature.chat.CoordinatorChatSessionPort
+import io.github.kkkhs.pocketrun.ui.feature.chat.NavigatorChatSystemPort
+import io.github.kkkhs.pocketrun.ui.feature.chat.RepositoryChatMissionPort
+import io.github.kkkhs.pocketrun.ui.feature.chat.VoiceChatReadAloudPort
 import io.github.kkkhs.pocketrun.ui.feature.sheets.AdbVirtualDisplayGateway
 import io.github.kkkhs.pocketrun.ui.feature.sheets.AdbWirelessGateway
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactViewModel
@@ -52,7 +58,24 @@ internal class PocketRunViewModelFactory(
             speechPort = VoiceTasksSpeechPort(container.voiceReadAloud),
         ) as T
 
-        // Phase 4B: ChatViewModel, SettingsViewModel, WorkspaceFilesViewModel,
+        ChatViewModel::class.java -> ChatViewModel(
+            chatPort = CoordinatorChatSessionPort(container.chatCoordinator),
+            modelConfigFlow = container.modelRepository.modelConfig,
+            modelProfilesFlow = container.modelRepository.modelProfiles,
+            readinessFlow = container.readinessRepository.readiness,
+            missionPort = RepositoryChatMissionPort(container.missionRepository),
+            approvalModeFlow = container.preferences.approvalMode,
+            developerModeFlow = container.preferences.developerMode,
+            accessibilityStateFlow = container.accessibilityBridge.state,
+            liveScreenStateFlow = container.liveScreen.state,
+            readAloudPort = VoiceChatReadAloudPort(container.voiceReadAloud),
+            workspaceFilesFlow = container.workspaceRepository.workspaceFiles,
+            memoryFlow = container.memoryRepository.memory,
+            systemPort = NavigatorChatSystemPort(container.systemNavigator),
+            mediaPort = AndroidChatMediaPort(container.appContext),
+        ) as T
+
+        // Phase 4d: SettingsViewModel, WorkspaceFilesViewModel,
         //           OnboardingViewModel, LiveScreenViewModel, QuickPromptViewModel
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

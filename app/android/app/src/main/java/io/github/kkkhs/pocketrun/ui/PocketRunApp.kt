@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.QuickPromptActivity
 import io.github.kkkhs.pocketrun.di.PocketRunViewModelFactory
+import io.github.kkkhs.pocketrun.ui.feature.chat.ChatRoute
 import io.github.kkkhs.pocketrun.ui.feature.sheets.ArtifactSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsSheet
 import io.github.kkkhs.pocketrun.ui.feature.sheets.DiagnosticsUiState
@@ -171,8 +172,8 @@ internal fun PocketRunApp(
                 )
             }
             else -> {
-                ChatScreen(
-                    runtime = runtime,
+                ChatRoute(
+                    viewModelFactory = viewModelFactory,
                     activity = activity,
                     prefillPrompt = prefillPrompt,
                     onPrefillConsumed = { prefillPrompt = null },

@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicReference
  * control engines, domain repositories, and coordinators with zero reflection or global singletons.
  */
 internal interface AppContainer : Closeable {
+    val appContext: Context
     val preferences: AppPreferencesRepository
     val foregroundTracker: AppForegroundTracker
     val systemNavigator: SystemSettingsNavigator
@@ -79,7 +80,7 @@ internal interface AppContainer : Closeable {
 internal class PocketRunAppContainer(
     private val application: Application,
 ) : AppContainer {
-    private val appContext = application.applicationContext
+    override val appContext: Context = application.applicationContext
     private val initialized = AtomicBoolean(false)
     private val onScheduledTasksChangedRef = AtomicReference<((List<ScheduledTask>) -> Unit)?>(null)
 
