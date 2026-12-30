@@ -1,5 +1,5 @@
 module.exports = {
-  '{app/android/**/*,.github/workflows/app.yml,lint-staged.config.cjs}': () => [
+  '{app/android/**/*,.github/workflows/app.yml,.github/workflows/android-emulator.yml,lint-staged.config.cjs}': () => [
     'bash -lc \'cd app/android && ./gradlew :adb:testDebugUnitTest :app:compileDebugKotlin --no-daemon --console=plain\'',
   ],
   '{website/**/*,README.md,.github/workflows/pages.yml,.nvmrc,lint-staged.config.cjs,scripts/**/*}': () => [

@@ -2,19 +2,22 @@
 sidebar_position: 3
 sidebar_label: 实机验收与工程档案
 title: 实机验收记录与工程档案
-description: 集中归档第 0—15 章的实机与模型验收批次、产物 SHA-256、历史失败留痕、第三方源码来源与依赖审计策略。
+description: 集中归档第 0—21 章与 v2 架构重构的实机/模拟器验收批次、产物 SHA-256、Scheme A 门禁实测、历史失败留痕、第三方源码来源与依赖审计策略。
 ---
 
-为了保持教程正文清晰可读，我们将各章的**实机测试批次、APK 校验和、历史失败留痕、Instrumentation 命令、第三方开源许可与 npm 审计记录**统一集中归档在这里。
+为了保持教程正文清晰可读，我们将各章与 v2 架构重构的**实机测试批次、APK 校验和、历史失败留痕、Instrumentation 命令、第三方开源许可与 npm 审计记录**统一集中归档在这里。
 
-教程里的每一项能力都经过对应批次的源码与设备核验；同时这里严格区分**单元测试（Jest / JVM）**、**Android 设备集成测试**与**真实产品界面 / 模型运行**的证明范围，不跨批次拼凑结论，也不抹去历史失败记录。
+教程里的每一项能力都经过对应批次的源码与设备/门禁核验；同时这里严格区分**本地单元测试（纯 JVM / Robolectric / Headless Compose UI）**、**Android 模拟器/真机集成测试**与**真实产品界面 / 模型运行**的证明范围，不跨批次拼凑结论，也不抹去历史失败记录。
 
 ## 网站与依赖审计记录
 
-- **审计门禁（[`scripts/audit-ci.cjs`](https://github.com/kkkhs/pocketrun/blob/main/scripts/audit-ci.cjs)）**：阻断一切未豁免的 `high` / `critical` 安全公告，同时在非 JSON 或网络异常时失败退出。
-- **唯一临时例外**：2026-11-18 npm 新增 `picomatch` 高危公告 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)（截至 4.0.7 暂无修复版本，需攻击者控制的 repeated-extglob pattern 才可触发；PocketRun 仅在构建与测试中使用仓库固定 glob）。门禁仅对该精确 source / URL / range 放行至 **2026-12-18**，到期自动失效阻断。
-- **其他已知条目**：`CVE-2026-93753` 已被官方 [CVE 记录](https://www.cve.org/CVERecord?id=CVE-2026-93753)标记为 `REJECTED`；App 侧来自 `minimatch`（[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)）的 moderate 传播条目按基线留痕。
-- **发布原则**：所有章节 GitHub Release 仅公开完整源码归档、对应第三方源码与 `SHA256SUMS`，**不公开调试签名 APK**，也不提交任何配对码、API Key、连接信息或 OAuth 凭据。
+- **审计门禁（[`scripts/audit-ci.cjs`](https://github.com/kkkhs/pocketrun/blob/main/scripts/audit-ci.cjs)）**：阻断一切未豁免的 `high` / `critical` 安全公告，同时在范围漂移、到期、非 JSON 或网络异常时失败退出。
+- **v2 Phase 0 依赖治理（2026-12-30）**：
+  - 将 `@docusaurus/preset-classic` 拆换为显式按需依赖 `@docusaurus/plugin-content-docs` + `@docusaurus/theme-classic` + `@docusaurus/plugin-sitemap` + `@docusaurus/plugin-svgr`，并配置作用域 `overrides`（`websocket-driver 0.8.3`、`cross-spawn 7.1.2`、`http-proxy-middleware 2.0.12`、`css-select 7.0.0`、`domutils 4.1.2`、`parse5 8.1.1`、`tinypool 2.1.2`、`serialize-javascript 7.1.3`，均由 `website/toolchain-compat.cjs` 实测运行时兼容性），**一次性根治 15 / 17 条阻塞漏洞（0 critical）**；
+  - 移除已过期（`2026-12-18`）且不在最新依赖树中的历史 `picomatch`（`GHSA-fc5q-39xc-vjpf`）豁免；
+  - **当前仅有的 2 条有界临时豁免**：针对上游暂无修复版（`<=8.0.0`）的 `html-minifier-terser` 高危公告 [GHSA-8hjf-fpv2-qp3w](https://github.com/advisories/GHSA-8hjf-fpv2-qp3w) 与 [GHSA-fqqw-8w82-9whr](https://github.com/advisories/GHSA-fqqw-8w82-9whr)，设置 60 天精确 source / URL / range 临时豁免至 **`2027-02-28T00:00:00Z`**（仅在静态构建仓库自有 Markdown/HTML 时调用，零不可信外部输入），到期自动失效阻断；
+  - Node 引擎要求调整为 `>=24.14.0 <25.0.0`（Pages CI 仍通过 `.nvmrc` 锁定 `24.18.0`）。
+- **发布原则**：所有章节 GitHub Release 仅公开完整源码归档、对应第三方源码与 `SHA256SUMS`，**不公开调试签名 APK**，也不提交任何配对码、API Key、Keystore 密码或 OAuth 凭据。
 
 ## 第 1—5 章：Android 权限与虚拟屏通道
 
@@ -29,22 +32,17 @@ description: 集中归档第 0—15 章的实机与模型验收批次、产物 S
 | **第 5 章** | [chapter-5](https://github.com/kkkhs/pocketrun/releases/tag/chapter-5) · [#8](https://github.com/kkkhs/pocketrun/pull/8) / [#9](https://github.com/kkkhs/pocketrun/pull/9) | 2026-11-18：30 项 Jest、27 项 JVM；`Chapter5DittoIntegrationTest`（`OK (1 test)`）真实验证共享内存只读 JPEG 解码、UI 树定位输入 `PocketRun_Ditto_5` 并复查、旧 ID 拒绝、并发 `dumpUiTree` vs `releaseDisplay`、`ps -T` 线程清理与主屏无污染 |
 
 <details>
-<summary>常用设备构建与 Instrumentation 验证命令参考</summary>
+<summary>当前纯 Gradle（Scheme A）本地构建与 Instrumentation 验证命令参考</summary>
 
 ```bash
-# 在 app/ 运行前端检查与 Android 构建
-npm run typecheck
-npm run lint
-npm test -- --runInBand
-npm run audit:ci
-
-cd android
+# 在 app/android/ 运行纯原生全量单测（JVM + Robolectric + Headless Compose UI + 架构/安全守卫）与 APK 组装
+cd app/android
 ./gradlew :adb:testDebugUnitTest :app:testDebugUnitTest \
   :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest \
-  -PreactNativeArchitectures=arm64-v8a --max-workers=2 --no-daemon --console=plain
+  -PpocketrunAbis=arm64-v8a --warning-mode all --max-workers=2 --no-daemon --console=plain
 ```
 
-运行设备集成测试前，务必先核对设备身份与 ABI，且显式使用 `-s "$SERIAL"`：
+运行设备集成测试前，务必先核对设备身份与 ABI，且显式使用 `-s "$SERIAL"`（`x86_64` KVM 模拟器改用 `-PpocketrunAbis=x86_64` 运行 ABI 无关套件与 `ComposeEmulatorSmokeTest`，与 `.github/workflows/android-emulator.yml` 一致）：
 
 ```bash
 SERIAL=emulator-5556
@@ -54,13 +52,13 @@ adb -s "$SERIAL" shell getprop ro.product.cpu.abilist
 adb -s "$SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
-# 示例：运行第 6 章工作目录生命周期测试
+# 示例：运行第 6 章工作目录生命周期测试与 Compose 真屏冒烟测试
 adb -s "$SERIAL" shell am instrument -w \
-  -e class io.github.kkkhs.pocketrun.Chapter6WorkspaceIntegrationTest \
+  -e class io.github.kkkhs.pocketrun.Chapter6WorkspaceIntegrationTest,io.github.kkkhs.pocketrun.ComposeEmulatorSmokeTest \
   io.github.kkkhs.pocketrun.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-> 注意：`HostDeath` 系列测试（`Chapter6HostDeathTest` / `Chapter7HostDeathTest` / `Chapter8HostDeathTest`）与 `Chapter9ProductLinuxHoldTest` 依赖对应的宿主协调协议与排他设备窗口，不能直接无驱动整类执行。另见 [PR #16](https://github.com/kkkhs/pocketrun/pull/16) 对 instrumentation 观察器框架线程收尾的修复。
+> 注意：`HostDeath` 系列测试（`Chapter6HostDeathTest` / `Chapter7HostDeathTest`）与 `Chapter9ProductLinuxHoldTest` 依赖对应的宿主协调协议与排他设备窗口，不直接无驱动整类执行；原 `Chapter8HostDeathTest` 已随第 8 章死 PTY 栈在 v2 Phase 1a 移除（历史实现保留于 `chapter-8` Tag）。另见 [PR #16](https://github.com/kkkhs/pocketrun/pull/16) 对 instrumentation 观察器框架线程收尾的修复。
 
 </details>
 
@@ -87,7 +85,7 @@ adb -s "$SERIAL" shell am instrument -w \
 | **第 12 章** | [chapter-12](https://github.com/kkkhs/pocketrun/releases/tag/chapter-12)（`6f4ee43`；检查点 [`de9cf23`](https://github.com/kkkhs/pocketrun/commit/de9cf23b75676dae52ee78de2eac3ac522ae904d)）· [#27](https://github.com/kkkhs/pocketrun/pull/27) | 2026-11-25—26，同一冻结正常包（Debug APK `26b16f6e0d97d47b99afa466f1644b767884c1a803c5ec4dd8189705985db847`，Test APK `a1111bcefc964bcef430a95ddc4cffe02ac2f5644d99b070bb5e469cfde01793`）：100 项 `taskhost` JVM、90 项 UI、ARM64 三构建、11 项 Android 测试（6 项隔离记忆存储 + 凭据/SDK/网关/上下文）通过；经本机兼容网关调用 Seed 2.1 Turbo 真实完成 Report A → 改写 B 并重启 App 重新选择（两次均 121 编码字节）→ 确认空快照后删除并重启 → 旧入口无记忆任务；恶意“自动批准 CSV”测试笔记仍停在手机审批，删笔记立即触发 `cancelled / MEMORY_CHANGED` | 保留原失败：空 JSON 误计 0 字节（实为 `[]` 占 2 字节）的初版断言错误、2 次 UI 驱动错过批准过期、1 项 UI 读取超时、1 项无记忆任务首轮 `MODEL_TRANSPORT_ERROR`、以及未等待删除提交即停 App 导致重启仍保留 B 的批次 |
 | **第 13 章** | [chapter-13](https://github.com/kkkhs/pocketrun/releases/tag/chapter-13)（`4310efa`；检查点 [`955f77a`](https://github.com/kkkhs/pocketrun/commit/955f77ac55a854766c1625392b04df680dd73467) / [`427c31c`](https://github.com/kkkhs/pocketrun/commit/427c31c4e1112fbfb99b79eb652ea3fd49040838) / [`5d7208e`](https://github.com/kkkhs/pocketrun/commit/5d7208e)）· [#28](https://github.com/kkkhs/pocketrun/pull/28) | 133 项选定 JVM、100 项 Jest、App check/audit 与 ARM64 三构建通过；7 项隔离 Android 检查（4 项加密 journal + 3 项真实 App UID 无覆盖发布/staging 阻断）在初版（Debug `70450378fb8e0ae5d66b303ddbab88d1f6809b28d76529440d81c207953d53d7`、Test `df270f8d01d13b3e404dd28ada166ca35dc123e42220d050b8ced3bdebd62625`、本地 Release `efc88f2a48990b1d3933ce12de2e8a2aefd7fc86241b2909ec2aee1176294f61`）与终版重建包（Debug `5d7e355fe44a1c01c46589f505012f762a85fcc7a7ab10a5dc1b8a2f8289a4bc`、Test `da0fe8956a606e218ffae73bbbd7ef89aa563024e7928890ff6ccba77d58cf5d`、本地 Release `ecc4b27902fde3edfef0d95c6ab842e69d59e51aa65453732c55aa2b7bdd9885`）均通过；专用 API 36 ARM64 模拟器 + 本机网关 Seed 2.1 Turbo 实测 6 步逐次审批完整闭环（`run_6a6f0e0b58ac4916acadaac13feeddc8`、`items=2;quantity=5`，输入 SHA `03a284b2a2b67203633c4574af106e9c9adbf6f314d8cac5547f90a834245d79`，输出 SHA `ca121741655dc1fab8d71525276a1302d27dd51357646d36487c11b90cc7c6d9`）；3 处中断（待审批、输入后未观察、经仅 AndroidTest 含有的 FileObserver/pidfd 助手命中发布窗口暂停并停 App）及新 run 核对（`run_774f2d8469d244e49c592a16fdecd466` 报告 `OUTPUT_ALREADY_PRESENT`、文件 inode/字节不变，且准确 Demo 现状仅用 3 步跳过重复输入）全部验证；源码 Release（564 文件，匿名下载 SHA `a24dcfb1a819525847f9d1dc2f59265b538db474d27d8b96a3c649cd56996b8b`）无 APK | 保留原失败：初版 JVM 夹具 wire 名/SDK 字段与常量编译错误；初版 UI 缺完成字段校验与解析失败残留审批按钮（已修）；实际预检曾遇 `DEMO_OBSERVATION_UNAVAILABLE`、第二 uiautomator 观察器驱动失败、`APPROVAL_EXPIRED`、测试助手初轮误判 `filesDir` 0771 权限、以及首次已有 Demo 任务两步后 `MODEL_TRANSPORT_ERROR` |
 
-## 第 14—17 章：对话产品外壳、第三方 App 操控与移动端 Agent UI 重塑
+## 第 14—21 章：纯原生对话产品、Super Agent、大众化与免配对实时看屏
 
 | 章节 | 实现入口与检查范围 | 已记录结果 | 明确未测范围 / 边界说明 |
 | --- | --- | --- | --- |
@@ -99,6 +97,12 @@ adb -s "$SERIAL" shell am instrument -w \
 | **第 19 章** | 移动端 Super Agent 能力与真机体验打磨：`WebSearchClient.kt`（`web.search` Bing RSS + 防 SSRF `web.fetch`）、`ScheduledTaskStore.kt` + `ScheduledTaskScheduler.kt`（加密定时任务 + `AlarmManager` 滚动唤醒 + 开机/时区恢复广播 + `schedule.list / create / delete` 工具）、`AgentInboxStore.kt` + `TasksScreen.kt`（「今日动态 \| 定时助手」双标签收件箱）、`VirtualDisplaySession.suppressVirtualDisplayIme`（UID 2000 调 `IWindowManager.setDisplayImePolicy(displayId, 2)` 彻底阻断分身打字顶起主屏键盘）、`ChatScreen.kt` 流式防抢滑 `NestedScrollConnection` + 一键「↓ 回到底部」浮钮 + 发送/滑动收键盘、`AdbController.exitSplitScreenToFullscreen()` 与 1dp 雕刻轮廓边框 | **2026-12-03 vivo V2183A（Android 13 API 33 ARM64）实机全链路验收**：新增 `WebSearchClientTest`、`ScheduledTaskStoreTest`、`AgentInboxStoreTest` 及全套核心 JVM 单测全部通过；干净无 Key ARM64 Release APK 体积 **`8.0 MB`**，SHA256 `bba0f1c04afbc4e3c965869608ef58b218753fe48de6ba0e978e076209eb4708`（`BuildConfig` 默认 Key 全空，`git grep` 零密钥）；真机实测通过：① 分屏开启无线调试连上后自动退出分屏回全屏（`mWindowingMode=fullscreen`）；② 首页卡片触发真实 `通义 Qwen 3.8` 7 步联网简报（`web.search` + 2 次 `web.fetch` 读取 IT 之家/快科技正文 + 实时本地日期 12 月 3 日）；③ 上滑阅读旧内容零抢滑并浮现「↓」一键回到底部按钮；④ 联网调研自动沉淀进「今日动态」收件箱（`联网调研 · 6 次检索`、`阅读完整内容`、`✓ 标为已处理`）；⑤ 一键添加「每日 AI 与科技早报」后，`dumpsys alarm` 核验系统真实挂载 `RTC_WAKEUP` 闹钟（`2026-12-04 08:30:00.000`）；Docusaurus 网站生产构建通过 | 保留真机实测排障留痕：① 真机曾切到 `qwen3.8-max` 触发接口失败，切回 `qwen3.8-flash` 后 7 步联网链路全通；② 360dp 屏宽同时显示「手机分身」「动态」「全自动」3 枚胶囊时第 3 枚右侧边缘仍轻微贴边（预留后续改为自适应紧凑胶囊）；③ 后台隔夜自然到点唤醒由 `AlarmManager` 挂载实测 + 前台「立即运行」同路径覆盖，隔夜 Doze 实测留待后续长跑观察 |
 | **第 20 章** | 大众消费化 1.0—2.0 与深度排雷：`ImageAttachmentStore.kt`（单次流落盘 + EXIF 纠偏 + ≤1280px / ≤180 KiB JPEG 压缩 + `FileProvider` 拍照）、`OpenAiModelTransport.kt` 多模态 `image_url` 编码与结构化错误分类（`:QUOTA` / `:NO_VISION` / `:CONTEXT_LIMIT`）、`QuickPromptActivity.kt` 系统分享 `image/*` 直达、`ToolContract.kt` / `ModelToolSurface.kt` 主动记忆工具 `memory.remember`、默认 `AUTO_SAFE` 策略与默认开启偏好记忆、`VoiceInputHelper.kt`（原生 `SpeechRecognizer` + `RecognizerIntent` 兜底）与 `VoiceReadAloudHelper.kt`（原生 `TextToSpeech` Markdown 清洗分片朗读）、`OnboardingScreen.kt` / `SettingsScreen.kt`（一键「测试连接」、多模态预设与「开发者模式」开关）、`WorkspaceFilesScreen.kt` + `PocketRunController.sanitizeWorkspaceFileName`（零权限 `OpenDocument` 中文文档导入 + 新建笔记 + 分享 + 底部浮层 Toast）与全量删除二次确认、`MarkdownContent.kt` 可点击 URL 链接与删除线、`ChatScreen.kt` 消费级时段欢迎页 / 单行卡片 / 抽屉关键词搜索 / 消息操作栏 / 剪贴板智能建议 / 无抖动浮层 Toast / 会话级运行时隔离、`PocketRunTheme.kt` 暗色系统导航栏无缝同步、`TasksScreen.kt` 定时任务编辑 / 收藏动态标签区分 / 底部零抖动 Toast 与待处理 KPI 对齐 | **2026-12-14—15 专用 `pocketrun-ch1-api36`（Android 16 / API 36 ARM64）四轮深度实测与修复闭环（消费化 1.0 三轮 + 消费化 2.0 模拟器全量实测）**：`:adb:testDebugUnitTest` 与 `:app:testDebugUnitTest` 11 组核心单测全绿（含 `VoiceSpeechFormatterTest`、`WorkspaceFileNameSanitizerTest`、`OpenAiModelTransportTest` 多模态与 `403 insufficient_quota` 分类、`memory.remember` 契约、`ConversationCodec` `imagePath`、Markdown 摘要清洗与可点链接测试）；最终干净零凭据 ARM64 Release APK 体积 **`8.06 MB`**（`8,456,869 B`），SHA256 `5495ca0297a7173b3dd78130496fd5974bdf04d1608b0708f744d35d59f6c7f6`（`BuildConfig` 默认凭据全空，零密钥泄露）；模拟器实测冷启动 **`104～201 ms`**、零崩溃，全链路通过：① 浅/深色首次引导 3 单行卡片与无白条暗色导航栏；② 真实百炼 `qwen3.8-omni-flash` 一键「测试连接」成功（`2261ms`）+ 13 秒端到端小票识图表格；③ 主动记忆跨会话生效；④ 「开发者模式」开关隐藏/显示原生内核诊断与原始模型 slug；⑤ 对话/模型/文件/定时任务四处删除二次确认弹窗与确认删除闭环（`TasksScreen` 浮层 Toast 前后按钮坐标 `0 px` 偏移）；⑥ 零权限 `OpenDocument` 导入中文文档 `读书笔记.txt`（`92 B`）+ 新建笔记 + 分享按钮；⑦ 一键 08:30 早报 + `dumpsys alarm` `RTC_WAKEUP` 闹钟挂载与「今日动态」4 控件单行排版；Docusaurus 生产构建通过 | 完整保留四轮实测挖出并修复的 16 项真 Bug/体验留痕：1.0 批次 9 项（选图 `inJustDecodeBounds` Elvis 必败、`MemorySheet` 短 ID 校验、暗色 3 键导航栏白底、Toast 顶动布局、欢迎卡单字孤行、竖图小票裁切、`403+insufficient_quota` 误报及重试丢图、摘要残留 `· - ` 与 KPI 不一致、跨会话审批块串台）；2.0 批次 7 项（引导第 3 卡末字孤行、引导第 2 步纯白测试按钮低对比度、空密钥提示文案偏差、我的文件空态未居中、手动「存动态」误标「定时简报」、`TasksScreen`/`WorkspaceFilesScreen` 内联 Toast 引起 ~115px 列表跳动导致误触、中文文件名被正则洗成下划线）。AOSP 模拟器无内置中文 TTS 语音包，已实测优雅浮层提示与零崩溃，真机外放音色留待真机重连后体验 |
 | **第 21 章** | 免无线调试「实时语音看屏控机」与双引擎融合：`PocketRunAccessibilityService.kt` + `res/xml/pocketrun_accessibility_service.xml`（Android 标准无障碍手势、API 30+ 避让自身浮窗截屏、UI 树遍历与前台启动 2.2s 确认观察）、`ScreenCoordinateMapper.kt`（任意分辨率↔`720×1280` 双向坐标映射）、`CursorOverlayWindow.kt`（零权限 `TYPE_ACCESSIBILITY_OVERLAY` 蓝色点击光圈与滑动轨迹）、`CaptionOverlayWindow.kt`（零权限可拖拽悬浮字幕窗、动态焦点打字、内联审批条与贴边胶囊）、`DualEngineDisplayPort.kt`（`AppControlMode` 智能优先 / 无障碍直控 / 后台分身双引擎切换）、`RealtimeTransport.kt` + `LiveVoiceScreenController.kt`（通用多模态视觉看屏主循环 + 非视觉模型自动降级控件树 + 预留全双工 WebSocket 接口）、`LiveScreenSheet.kt`、`AgentForegroundService.kt` 实时看屏通知栏胶囊与「停止看屏」按钮、以及反哺 `BinderTaskHostDisplayPort.openApp` 的前台确认观察 | **2026-12-22 专用 `pocketrun-ch1-api36`（Android 16 / API 36 ARM64）零无线 ADB 全链路端到端实测**：`:adb:testDebugUnitTest` 与 `:app:testDebugUnitTest` 13 组核心单测全绿（新增 `ScreenCoordinateMapperTest`、`DualEngineDisplayPortTest`）；最终干净零凭据 ARM64 Release APK 体积 **`8.11 MB`**（`8,506,685 B`），SHA256 `0b596611b9e0e9bd330ba84b71cf29127f420537a0c2595bdfabb44d703889e8`（`BuildConfig` 默认凭据全空，零私有 SDK、零内网域名）；干净包冷启动 **`188 ms`**、零崩溃，实测通过：① 首页底栏新增 `看屏` 胶囊、`LiveScreenSheet` 实时感知无障碍开关与设置页双引擎切换；② 零权限 `TYPE_ACCESSIBILITY_OVERLAY` 悬浮字幕窗稳态浮在 `com.android.settings` 上方，通知栏挂载 `PocketRun · 实时看屏已就绪` 与「停止看屏」动作；③ 点击「看当前屏」隐藏浮窗截屏并经真实 `qwen3.8-omni-flash` 准确读出设置页与 `Storage（已用 29%，还剩 5.69 GB）`；④ 悬浮窗内点「打字」下发控屏指令 → 原地弹出「允许执行 / 拒绝」内联确认 → 点击允许后无障碍手势自动点进 `com.android.settings/.SubSettings`（Display 页）并准确总结 `亮度 83%` 与 `深色主题关闭`；⑤ 「收起」迷你胶囊与「停止」彻底清理浮窗及通知栏；Docusaurus 生产构建通过 | 完整保留实测打磨留痕：初轮实拍发现 `LiveScreenSheet` / `SettingsScreen` 2 处末字孤行（已精简单行）、悬浮窗 92% 背景略透底层字（提至 96%）、内联审批缺少中文动词与贴边胶囊靠近左上返回键（已补齐动作名并自动下移避让）；同时记录 Android `uiautomator dump` 会临时解绑第三方无障碍服务的平台特性。AOSP 模拟器无内置实时语音识别/TTS 语音包，连续语音对话与说话打断（Barge-in）已通过代码路径与权限降级核验，真机麦克风连续语音手感留待真机重连后体验 |
+
+## 架构重构 v2（Phase 0—6）：工程化收口与 Scheme A 双端终验
+
+| 阶段 | 核心交付范围（分支 `refactor/architecture-v2`） | 实测验收结果（2026-12-30，CN Devbox） | 边界与后续说明 |
+| --- | --- | --- | --- |
+| **Phase 0—6 全量收口** | **Phase 0（`334799a`）**：Release 签名解耦与 `BuildConfig` 零凭据防线（`BuildSecurityConfigTest` 6/6）、Website 拆换 `preset-classic` 根治 15/17 阻塞漏洞（0 critical）+ 2 条 `html-minifier-terser <= 8.0.0` 有界豁免至 `2027-02-28` + `engines.node >=24.14.0 <25.0.0`；<br/>**Phase 1a/1b（`4a088c8` / `b959702`）**：迁移 34 行 Debug `pidfd` JNI 至 `pocketrun_fs.cpp`，删除 13 个死 PTY/RN 文件（剔除 `569,184 B` stripped `libpocketrun_pty.so`），清零 5 类 Kotlin 警告，启用 AGP 9.2.1 内置 Kotlin + New DSL + `libs.versions.toml`；<br/>**Phase 2（`9b96f97`）**：显式 `DisplayEngineKind` 清零 10 处 `900_001` 魔数，落地 `engine/control/`（7 文件）与 `engine/live/`（2 文件）；<br/>**Phase 3a/3b（`cca6569` / `7f001c3`）**：手工 `AppContainer`、`AppForegroundTracker`、`AppPreferencesRepository`、`SystemSettingsNavigator`、`ForegroundNotificationCoordinator` 清零 6 处全局静态与 3 处 `runBlocking`，拆分 `PocketRunController` 为 `domain/` 10 文件；<br/>**Phase 4a—4d（`a3decdd`..`e8343ac`）**：引入 Lifecycle `2.8.7` 与 `PocketRunViewModelFactory`，拆解 `AgentSheets`、`TasksScreen`、`ChatScreen` 与剩余 5 屏/入口至 UDF/ViewModel，删除 `PocketRunRuntime.kt` 与 `PocketRunController.kt`，49 个非豁免 UI 文件全部 `<= 469` 行、`AndroidManifest.xml` 0 改动；<br/>**Phase 5a/5b（`c781a8f` / `6df28db`）**：落地 Scheme A（Robolectric `4.14.1` 5 套框架单测 + 6 大屏幕 Headless Compose UI 测试 + `ArchitectureBoundaryTest` 4 项静态守卫）+ `ComposeEmulatorSmokeTest` + `.github/workflows/android-emulator.yml`；<br/>**Phase 6**：对齐 8 份核心文档与 `chapter-8.md` 历史提示框，新增 [v2 架构重构实录](architecture-v2.md)，同步更新 `lint-staged.config.cjs` | **Android 全量门禁全绿**：`:adb:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest -PpocketrunAbis=arm64-v8a --warning-mode all` 通过，**90 suites / 443 tests passed**（`:adb` 1 suite / 4 tests + `:app` 89 suites / 439 tests），**0 fail / 0 skip / 0 warnings**，`releaseRuntimeClasspath` 零测试污染；<br/>**产物校验（`arm64-v8a`）**：<br/>- 未签名 Release APK `app-release-unsigned.apk`：**`8,616,361 B`（`8.22 MiB`）**，SHA256 `74559b4e1478ce4ee0f82ce9e30e478081251c7ee734d3f1994d12588eba2d71`（仅含 8 个 `.so`，零 `libpocketrun_pty.so`，`libpocketrun_fs.so` `4,576 B`）；<br/>- Debug APK：`34,469,885 B`，SHA256 `f3fd318507ffd1d438d3dfb54f22bf558d5014f1f6b073eb50cc9f518b04b811`；<br/>- AndroidTest APK：`1,447,566 B`，SHA256 `68f6e96659861a5bd0994e5da885d6720915df5214b14e71fddb1bff8bcc784d`；<br/>**Website 全量门禁全绿**：`npm ci`、`test:toolchain`、`typecheck`、`DOCUSAURUS_NO_PERSISTENT_CACHE=1 npm run build`（**0 broken links / 0 warnings**）与 `audit:ci`（0 blocking high/critical）全部退出码 0 | CN Devbox 无物理真机与 KVM 模拟器，因此本次未本地执行 `connectedDebugAndroidTest`；`ComposeEmulatorSmokeTest` 与双 ABI 模拟器流水线（日常 `ubuntu-latest` x86_64 KVM + 按需/Tag `macos-15` ARM64 HVF）已通过编译验收，待合入 `main` 后由 GitHub Actions 执行首次云端真屏运行 |
 
 ## 第三方源码来源与开源许可
 

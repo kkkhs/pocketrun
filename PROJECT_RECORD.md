@@ -2,15 +2,16 @@
 
 这份文档集中记录项目目标、持续要求、关键决策与阶段汇报，供开发和交接使用。读者教程在 [`website/docs/`](website/docs/intro.md)，开发规范在 [`DEVELOPMENT.md`](DEVELOPMENT.md)。
 
-**归档日期：2026-11-25。** 当前成果依据是合并提交 [`4b96eaf`](https://github.com/kkkhs/pocketrun/commit/4b96eaf4868448af004ad468c950fa95c760b1a9)。本记录从既有会话要求、已入仓文档和公开 PR/Release 整理，不是逐字聊天记录，也不声称全部原始验收材料已经入仓。
+**归档日期：2026-12-30（完整保留 2026-11-25 至第 13 章历史总账原貌，增量补录第 14—21 章与 v2 架构重构交付）。** 历史第 0—13 章成果依据为已公开 PR/Release（第 13 章合并 [`4310efa`](https://github.com/kkkhs/pocketrun/commit/4310efa)）；第 14—16 章已合并至 `origin/main`（[`ed9ad94`](https://github.com/kkkhs/pocketrun/commit/ed9ad94)）；第 17—21 章与 v2 架构重构（Phase 0—6）当前位于工作分支 `refactor/architecture-v2`，待用户确认后统一合入 `main` 并补打 `chapter-14..21` 与 `v2.0-arch` Tag。本记录不是逐字聊天记录，也不声称全部原始验收材料已经入仓。
 
 ## 1. 当前有效目标
 
-**从零做出 Android AI 助手，最终覆盖 Ditto 整体背后的功能，并通过教程理解框架、模块协作与运行逻辑。**
+**从零做出面向大众的纯原生 Android AI 助手，逐步覆盖 Ditto 整体背后的核心能力，同时用清晰可读的开源教程讲透底层机制、工程权衡与架构演进。**
 
-- 面向有 React / TypeScript 背景的学习者；代码是验证机制的手段，不能只交付功能而不解释原理。
-- 保持 Ditto 类似的本机执行路线；按阶段扩充能力，不中途用另一套产品框架替换执行核心。
-- 固定 Demo、最小 BusyBox/musl、三个固定工具、受控两步任务是教学阶段，不是可以自行缩小的最终范围。
+- 面向有 React / TypeScript 背景的学习者与移动端开发者；代码是验证机制的手段，不能只交付功能而不解释原理。
+- 保持本机执行路线与严格手机端人工审批底线：主干已从第 18 章迁至纯原生 Kotlin + Jetpack Compose（保留第 1—17 章 React Native 桥接教程与历史 Tag 供对照学习），并在第 21 章补齐免无线调试无障碍直控与 UID 2000 后台分身双引擎融合。
+- 固定 Demo、最小 BusyBox/musl、三个固定工具、受控两步任务是第 1—13 章的教学阶段，不是功能上限；第 14—21 章已走向消费级多会话对话、多模态识图、语音输入/朗读、联网搜索、定时任务、今日动态与实时看屏控机。
+- 落地 **Scheme A 研发测试闭环**：日常在无真机环境（如 CN Devbox）完成纯 JVM + Robolectric + Headless Compose UI + 架构边界守卫全量回归，由 GitHub Actions API 36 KVM / Apple Silicon HVF 模拟器承担真屏与 ARM64 PRoot 仪器验收。
 - 完整功能对照见 [`ditto-parity.md`](website/docs/ditto-parity.md)。只有原产品证据确认的功能才能写成 Ditto 对照项；未经核实的功能和 PocketRun 已知边界分别记录。
 - 每章包含实现、可运行检查、清楚的原理与代码对应、实际结果、PR 及章节源码快照。文档质量与功能验收是两个独立条件。
 
@@ -18,18 +19,17 @@
 
 ## 2. 执行架构基线
 
-| 约定 | 当前路径与边界 |
+| 约定 | 当前路径与边界（v2 架构） |
 | --- | --- |
-| UI 与原生能力 | React Native / TypeScript → TurboModule → 同一 App 中的 Kotlin；不是额外 Node 后端 |
-| App 自有启动入口 | App 自己与同一 Android 设备的无线 ADB 配对、TLS 连接；电脑 ADB 只用于授权开发/验收 |
-| 独立系统操作后端 | ADB 启动 `app_process`，校验实际 UID 2000；启动后的操作使用 typed Binder |
-| 显示观察与输入 | 后端持有 ImageReader-backed VirtualDisplay；启动、截图、UI 树、输入都绑定同一有效正 displayId，不能失败后转向主屏 |
-| Linux 工作环境 | PRoot / Alpine 派生程序使用普通 App UID 和同一 Android/Linux 内核，不赋予 root 或 shell 权限 |
-| 非交互与交互 | 非交互用 ProcessBuilder 字节管道；交互用 JNI 和真正 PTY，分别管理数据与退出状态 |
-| 工具与模型 | TaskHost → SingleTaskContext → Kotlin AgentLoop；新控制层复用原执行器和手机批准，不绕过校验 |
-| 生命周期 | 原生所有者负责取消、期限、死亡与资源清理；未知或未确认不当作成功，保留 owner 直到可以安全收尾 |
+| UI 与状态管理 | 纯原生 Kotlin + Jetpack Compose + Material 3（第 18 章移除 RN/Hermes）；单向数据流（11 个 Feature ViewModel + `StateFlow` / `Channel`），`ui/` 49 个非豁免文件全部 ≤ 469 行、零全局静态与 `runtime.*` 直调 |
+| 依赖装配与进程生命周期 | 手工 [`AppContainer`](app/android/app/src/main/java/io/github/kkkhs/pocketrun/di/AppContainer.kt) + [`PocketRunViewModelFactory`](app/android/app/src/main/java/io/github/kkkhs/pocketrun/di/PocketRunViewModelFactory.kt)（零反射/零 KSP）；`AppForegroundTracker`、`AppPreferencesRepository`、`ForegroundNotificationCoordinator` 清零全局静态与 `runBlocking`；根包四大组件完全限定类名零改动以保 `AndroidManifest.xml` 兼容 |
+| 双控机引擎与实时看屏 | [`DeviceControlRouter`](app/android/app/src/main/java/io/github/kkkhs/pocketrun/engine/control/DeviceControlRouter.kt) + 显式 `DisplayEngineKind`（彻底清零 `900_001` 魔数）统一封装两条控机后端：① 免配对无障碍直控（`AccessibilityControlBackend` + `AccessibilityBridge` + 零权限 `TYPE_ACCESSIBILITY_OVERLAY` 字幕/指针）；② 无线 ADB 拉起 UID 2000 独立 `app_process` + Typed Binder + `VirtualDisplay` 后台分身（`VirtualDisplayControlBackend`）。任务绑定后锁定原引擎，虚拟屏绝不向主屏降级 |
+| 领域编排与工具宿主 | `domain/{chat,model,memory,workspace,mission,readiness}` 10 文件拆解原巨石控制器；`taskhost/` 保持 23 个纯 JVM 核心文件（零 `android.*` 与 `BuildConfig` 依赖）+ 8 个 Android 存储适配；`TaskHost` 统一负责参数校验、目标绑定、手机审批与可证明清理 |
+| Linux 工作环境 | 普通 App UID 下运行 `ProcessBuilder` 管道与 `nativeLibraryDir` 中的 PRoot / 最小 Alpine（BusyBox/musl），提供受控 `linux.run_shell`；第 8 章交互式 PTY 保留于 `chapter-8` Tag，主干已切除未调用的死库 `libpocketrun_pty.so`（瘦身 556 KB），34 行 Debug 专用 `pidfd` 测试 JNI 迁入 `pocketrun_fs.cpp`（Release 零导出） |
+| 实时语音与扩展口 | `LiveVoiceScreenController` 通过 `engine/live/LiveScreenPorts` 4 个窄端口与 Android 耦合解耦（支持纯 JVM 单元测试），当前激活 `MULTIMODAL_TURN` 并预留 `WebSocketDuplexTransportStub` 全双工扩展口 |
+| 构建安全与质量守卫 | AGP 9.2.1 原生内置 Kotlin + New DSL + `libs.versions.toml`（0 编译/构建警告）；Release 构建永不回退 `debug.keystore` 且 `BuildConfig` 默认凭据恒为空（`BuildSecurityConfigTest` 6/6）；Scheme A 本地闭环 90 suites / 443 tests + `ArchitectureBoundaryTest`（4 项静态守卫）+ GitHub Actions KVM/HVF 分层模拟器 CI |
 
-模型推理在 endpoint 对应的服务，手机运行 SDK、回合控制和工具宿主。当前 Kotlin 编排是实现选择，不是“Agent 只能写 Kotlin”的要求。更详细的现状见[系统概览](website/docs/architecture.md)和[开发调用链](DEVELOPMENT.md#2-代码入口与调用链)。
+模型推理在 endpoint 对应的服务，手机运行 SDK（Anthropic Java SDK 3.11.0 + OkHttp OpenAI 兼容 SSE 传输）、回合控制和工具宿主。更详细的现状见[系统全景](website/docs/architecture.md)、[v2 架构重构实录](website/docs/architecture-v2.md)和[开发调用链](DEVELOPMENT.md#2-代码入口与调用链)。
 
 ## 3. 要求与关键决策时间线
 
@@ -53,6 +53,10 @@
 | 2026-11-25 | 明确最终复刻 Ditto 整体背后功能，并记录缺失 | 最小环境不是终局；[PR #24](https://github.com/kkkhs/pocketrun/pull/24) 增加功能对照与待核实项 |
 | 2026-11-25 | 补清第 6/7/9/11 章概念：进程基础、内核/用户态/PRoot、异步批准、Kotlin Agent | 同一 PR #24 把对话解释写回正文；不只在聊天中回答 |
 | 2026-11-25 | 要求项目要求、汇报和开发文档存入仓库，并同步本地 main | [PR #25](https://github.com/kkkhs/pocketrun/pull/25) 建立本文件与 DEVELOPMENT.md；以后接手不依赖单个会话记忆或临时终端状态 |
+| 2026-11-26—27 | 进入第四部分产品化阶段（第 14—16 章），并将真机/模拟器实拍 PNG 与无剪辑录屏定为产品章节必过门禁 | 依次合入 [PR #31](https://github.com/kkkhs/pocketrun/pull/31)（多会话流式对话）、[PR #32](https://github.com/kkkhs/pocketrun/pull/32)（双协议 + 受控 Shell + 文件编辑器）、[PR #33](https://github.com/kkkhs/pocketrun/pull/33)（实机图录门禁）与 [PR #34](https://github.com/kkkhs/pocketrun/pull/34)（第三方 App 后台虚拟屏操控） |
+| 2026-12-03 | 彻底剥离 React Native / Hermes 迁移至纯原生 Jetpack Compose（第 18 章），随后推进 Super Agent 联网搜索、定时任务与「今日动态」（第 19 章） | 内核本就在 Kotlin，剥离 RN 使 Release APK 由 `27 MB` 降至 `7.9 MB`、冷启动降至 `206 ms`、`StateFlow` 零轮询直推；第 1—17 章 RN 教程与历史 Tag 完整保留 |
+| 2026-12-14—22 | 确立面向大众消费级定位，落地消费化 1.0/2.0（第 20 章）与免无线调试「实时语音看屏控机」（第 21 章） | 零权限相册/拍照识图、语音输入朗读、主动记忆、去极客 UI 与 16 项真机/模拟器 QA 修复；通过标准 `AccessibilityService` + `TYPE_ACCESSIBILITY_OVERLAY` 降低控机门槛，并与无线 ADB 分身双引擎融合 |
+| 2026-12-30 | 在 CN Devbox 隔离 worktree 启动并完成 v2 整体架构重构（Phase 0—6）与 Scheme A 测试闭环 | 保留第 1—21 章全部能力，保持 `:app` + `:adb` 双模块便于教程阅读；消除 4 大巨石文件、10 处 `900_001` 魔数、6 处全局静态与死 PTY 栈；根治 15/17 Website 阻塞漏洞并建立 2 条 `html-minifier-terser <= 8.0.0` 有界豁免至 `2027-02-28`；落地 Robolectric + Headless Compose UI + `ArchitectureBoundaryTest` + GitHub Actions KVM/HVF 分层模拟器 CI |
 
 写作参照：[博客入口](https://blog.riba2534.cn/)；[DeepSeek Harness 架构文章](https://blog.riba2534.cn/blog/2026/agent%E7%9A%84%E5%BF%92%E4%BF%AE%E6%96%AF%E4%B9%8B%E8%88%B9-deepseek-harness%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/)。技术配图参考 Feishu CLI 画板的布局、连线与排版；参考图规范不等于获准写入飞书。
 
@@ -76,6 +80,15 @@
 | 11 | Kotlin 真实模型循环与加密配置 | [#18](https://github.com/kkkhs/pocketrun/pull/18)、[#20](https://github.com/kkkhs/pocketrun/pull/20) | [chapter-11](https://github.com/kkkhs/pocketrun/releases/tag/chapter-11) |
 | 12 | 用户可管理的跨任务记忆 | [#27](https://github.com/kkkhs/pocketrun/pull/27) | [chapter-12](https://github.com/kkkhs/pocketrun/releases/tag/chapter-12) |
 | 13 | CSV→Demo→结果文件与中断后新任务核对 | [#28](https://github.com/kkkhs/pocketrun/pull/28) | [chapter-13](https://github.com/kkkhs/pocketrun/releases/tag/chapter-13) |
+| 14 | 多会话流式对话壳、加密会话与通用工作区工具 | [#31](https://github.com/kkkhs/pocketrun/pull/31)、[#33](https://github.com/kkkhs/pocketrun/pull/33) | 已合入 `main @ 869c0d5`（待补打 `chapter-14` Tag） |
+| 15 | OpenAI/Anthropic 双协议、受控 PRoot Shell 与文件编辑器 | [#32](https://github.com/kkkhs/pocketrun/pull/32)、[#33](https://github.com/kkkhs/pocketrun/pull/33) | 已合入 `main @ 61c851d`（待补打 `chapter-15` Tag） |
+| 16 | 第三方 App 后台虚拟屏操控、内嵌实时预览与断网重试 | [#34](https://github.com/kkkhs/pocketrun/pull/34) | 已合入 `main @ ed9ad94`（待补打 `chapter-16` Tag） |
+| 17 | Logo B2、60fps 流式 Markdown、三大 Sheet 与真机无线自愈 | 本地提交 `7340997`（分支 `feat/chapter-18-native-jetpack-compose`） | 待合入 `main` 后补打 `chapter-17` Tag |
+| 18 | 剥离 RN 迁纯原生 Jetpack Compose、快捷窗/磁贴/小组件 | 本地提交 `5aca0cb` / `0e7db61` | 待合入 `main` 后补打 `chapter-18` Tag |
+| 19 | Super Agent 联网搜索/防 SSRF、定时任务与今日动态收件箱 | 本地提交 `d917025` | 待合入 `main` 后补打 `chapter-19` Tag |
+| 20 | 大众消费化 1.0—2.0（识图/语音/主动记忆/去极客与 16 项 QA） | 本地提交 `36a0e72`..`b93bc79` | 待合入 `main` 后补打 `chapter-20` Tag |
+| 21 | 免无线调试实时语音看屏控机、零权限浮窗与双引擎融合 | 本地提交 `c836bad` | 待合入 `main` 后补打 `chapter-21` Tag |
+| v2 | 架构重构 Phase 0—6（DI/UDF/双控机抽象/安全/Scheme A/文档对齐） | `refactor/architecture-v2`（13 个原子提交） | 待用户确认合入 `main` 并打 `v2.0-arch` Tag |
 
 交付与文档补充：
 
@@ -121,6 +134,40 @@
 
 任务专用App后端与ADB连接已关闭，原无线调试关闭状态已恢复，本轮8790转发及本地教程预览已清理；已有网关、个人手机、历史云资源和保留stash未操作。实际失败继续按制品批次留痕；两章完成不表示完整Ditto功能或全部OEM兼容已完成。
 
+### 第 14—21 章产品演进与实机验收汇报（2026-11-26—2026-12-22）
+
+```text
+日期：2026-11-26 至 2026-12-22
+事项：开发汇报 / 实机验收
+结论与理由：
+  在保持 TaskHost 审批与沙箱底线的前提下，完成第 14—21 章从极客面板到大众消费级纯原生 AI 助手的连续演进：
+  1) 第 14—16 章（PR #31—#34，已合入 origin/main @ ed9ad94）：落地多会话流式对话、双协议模型、受控 PRoot Shell、文件编辑器与第三方 App 后台虚拟屏操控，并确立产品章节真机/模拟器截图与无剪辑录屏必过门禁；
+  2) 第 17—19 章（7340997..d917025）：在 vivo Android 13 真机完成 Logo B2 与无线调试自愈，彻底剥离 React Native 迁入纯原生 Jetpack Compose（Release APK 27 MB → 7.9 MB，冷启动 206 ms），并补齐联网搜索/防 SSRF 抓取、AlarmManager 定时任务与「今日动态」收件箱；
+  3) 第 20—21 章（36a0e72..c836bad）：落地多模态识图、主动记忆、语音输入/朗读、去极客 UI 与 4 轮 API 36 模拟器 16 项真 Bug 根治；随后基于标准 AccessibilityService 与 TYPE_ACCESSIBILITY_OVERLAY 落地免无线调试「实时语音看屏控机」并融合无线 ADB 分身双引擎。
+影响范围与源码版本：origin/main @ ed9ad94（ch14—16）与 origin/feat/chapter-18-native-jetpack-compose @ c836bad（ch17—21）。
+证据：website/docs/chapter-14.md 至 chapter-21.md、website/docs/verification-records.md 各章实拍截图/录屏与 Release APK SHA-256。
+未完成 / 原失败 / 下一步：ch17—21 尚未合入 main 且 chapter-14..21 Tag 尚未补打；历次真机/模拟器排障原失败完整留痕于 verification-records.md；AOSP 模拟器无中文离线语音包，真机连续语音手感与多品牌 OEM 适配留待后续真机验证。
+```
+
+### v2 架构重构与 Scheme A 测试闭环汇报（2026-12-30，Phase 0—6）
+
+```text
+日期：2026-12-30
+事项：架构重构交付汇报 / 阶段门禁验收
+结论与理由：
+  在保留第 1—21 章全部产品与底层能力且 AndroidManifest.xml 零改动的前提下，分 Phase 0—6 在 CN Devbox 隔离 worktree 完成 v2 工程化重构：
+  - Phase 0 (334799a)：Release 签名解耦（无凭据产出 app-release-unsigned.apk 绝不回退 debug.keystore）且 Release BuildConfig 默认凭据恒为空（BuildSecurityConfigTest 6/6）；Website 拆换 preset-classic 为显式 docs/theme/sitemap/svgr + overrides，根治 15/17 阻塞漏洞（0 critical），移除过期 picomatch 豁免并仅对 2 条无上游补丁 html-minifier-terser <= 8.0.0 设 60 天精确有界豁免至 2027-02-28，engines.node 调整为 >=24.14.0 <25.0.0；
+  - Phase 1a/1b (4a088c8 / b959702)：迁移 34 行 Debug pidfd JNI 至 pocketrun_fs.cpp，删除 13 个死 PTY/RN 残留文件（剔除 556 KB stripped libpocketrun_pty.so），清零 5 类 Kotlin 警告；移除 AGP 9 退避开关启用内置 Kotlin + New DSL + gradle/libs.versions.toml；
+  - Phase 2 (9b96f97)：显式 DisplayEngineKind 清零全仓 10 处 900_001 魔数，落地 engine/control/（7 文件）与 engine/live/（2 文件）统一双控机抽象与实时看屏窄端口；
+  - Phase 3a/3b (cca6569 / 7f001c3)：落地手工 AppContainer、AppForegroundTracker、AppPreferencesRepository、SystemSettingsNavigator、ForegroundNotificationCoordinator 清零 6 处全局静态与 3 处 runBlocking；拆分 PocketRunController 为 domain/ 10 文件；
+  - Phase 4a—4d (a3decdd / 3766985 / 9407eed / e8343ac)：引入 Lifecycle ViewModel/Compose 2.8.7 与 PocketRunViewModelFactory，拆解 AgentSheets、TasksScreen、ChatScreen 及剩余 5 屏/入口至 UDF/ViewModel，删除 PocketRunRuntime.kt 与 PocketRunController.kt，49 个非豁免 UI 文件全部 <= 469 行；
+  - Phase 5a/5b (c781a8f / 6df28db)：落地 Scheme A（Robolectric 4.14.1 + 5 套框架单测 + 6 大屏幕 Headless Compose UI 测试 + ArchitectureBoundaryTest 4 项静态守卫，total 90 suites / 443 tests passed，0 fail/skip/warning，releaseRuntimeClasspath 零测试污染）+ ComposeEmulatorSmokeTest + .github/workflows/android-emulator.yml（日常 ubuntu-latest x86_64 KVM + 按需/Tag macos-15 ARM64 HVF）；
+  - Phase 6：全面对齐 8 份核心文档与 chapter-8.md 历史提示框，新增 website/docs/architecture-v2.md 并注册侧边栏，同步更新 lint-staged.config.cjs，双端全量门禁全绿。
+影响范围与源码版本：隔离 worktree 分支 refactor/architecture-v2（基于 c836bad 共 13 个原子提交；只读原仓与远端均未触碰）。
+证据：app/android 全量 Gradle 测试/构建日志（90 suites / 443 tests，0 warnings）、app-release-unsigned.apk（8,616,361 B，SHA-256 74559b4e1478ce4ee0f82ce9e30e478081251c7ee734d3f1994d12588eba2d71）、website npm ci / test:toolchain / typecheck / build（0 broken links）/ audit:ci 全绿日志、website/docs/architecture-v2.md。
+未完成 / 原失败 / 下一步：按安全红线未执行 git push / merge / 建 Tag / 删分支，待用户审阅确认后执行推送、合入 main、补打 chapter-14..21 与 v2.0-arch Tag，并在 GitHub Actions 触发首次 API 36 KVM 真屏冒烟校验。
+```
+
 ## 5. 开发与交接约定
 
 - 主会话负责需求、依赖、决策和总文档；默认直接推进，必要时只开有明确边界的 worker，再做阶段性独审。
@@ -134,12 +181,12 @@
 
 这是后续开发的入口，不是完整原产品能力已经核实的声明：
 
-1. 建立版本明确的 Ditto 原产品工具/操作/模型/恢复清单，补直接证据；未经核实标记 unknown。
-2. 按[功能对照](website/docs/ditto-parity.md)补 Linux 分发和包管理、通用工具、一般 App 操作、模型观察、终端呈现、持久化与恢复。
-3. 在第13章已验收的固定跨能力闭环上扩展一般目标App、输入格式与工具；逐阶段核对来源、副作用和故障恢复。
-4. 第12—13章已验收并发布；下一阶段按完整功能清单增加章节，不把编号当最终范围上限。
-5. 扩展设备/目标 App/兼容分支覆盖，保持正 displayId、实际 UID 和资源所有权约束。
-6. 将必要的原始研究与验收资料转存到适当的持久位置，并建立脱敏索引；见下一节。
+1. **Git 收口与云端模拟器首跑**：经用户确认后将 `refactor/architecture-v2` 推送并合入 `main`，补打 `chapter-14..21` 与 `v2.0-arch` 注释 Tag，并在 GitHub Actions 运行 `.github/workflows/android-emulator.yml` 校验 API 36 KVM 真屏冒烟与 ARM64 PRoot 套件。
+2. **全双工实时语音流**：基于 `engine/live/WebSocketDuplexTransportStub` 扩展口接入标准 WebSocket 全双工音频（OpenAI Realtime / Qwen-Omni Realtime / Gemini Live）与真机连续语音/打断实测。
+3. **Linux 能力与特权诊断扩充**：按[功能对照](website/docs/ditto-parity.md)按需评估更完整的 Alpine 用户态、`apk` 包管理与受控 `adb_shell`，保持 W^X 与对应开源许可合规。
+4. **高级 Agent 生态**：按优先级规划 MCP 外部工具、Skills 复用机制、`ask_user` 显式提问、端侧 OCR 与横屏虚拟屏支持。
+5. **多品牌 OEM 真机适配与依赖复审**：覆盖更多 Android 版本与主流 OEM 机型真机适配；在 `2027-02-28` 前复查 `website/` 中 `html-minifier-terser <= 8.0.0` 上游修复进展并清理临时豁免。
+6. **原始资料脱敏归档**：将必要的历史验收录屏与原始研究记录维持脱敏索引；见下一节。
 
 ## 7. 记录边界与尚未入仓资料
 

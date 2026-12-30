@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
         'chapter-19',
         'chapter-20',
         'chapter-21',
+        'architecture-v2',
       ],
     },
     {
