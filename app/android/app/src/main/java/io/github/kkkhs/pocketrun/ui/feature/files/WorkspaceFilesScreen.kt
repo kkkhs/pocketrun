@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -340,6 +341,7 @@ internal fun WorkspaceFilesScreenContent(
                         placeholder = "文件名，如 购物清单.md",
                         colors = colors,
                         bg = colors.surfaceAlt,
+                        inputTestTag = "new_note_name_input",
                     )
                     Box(
                         modifier = Modifier
@@ -357,7 +359,9 @@ internal fun WorkspaceFilesScreenContent(
                             onValueChange = { onAction(WorkspaceFilesAction.UpdateNewFileBody(it)) },
                             textStyle = TextStyle(color = colors.text, fontSize = 14.sp, lineHeight = 20.sp),
                             cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_note_body_input"),
                         )
                     }
                 }

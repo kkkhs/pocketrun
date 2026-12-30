@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -168,6 +169,7 @@ internal fun ModelSettingsSection(
             onChange = { onAction(SettingsAction.UpdateEndpoint(it)) },
             placeholder = "https://...",
             colors = colors,
+            testTag = "settings_endpoint_input",
         )
         Spacer(Modifier.height(8.dp))
         SettingsFormField(
@@ -176,6 +178,7 @@ internal fun ModelSettingsSection(
             onChange = { onAction(SettingsAction.UpdateModel(it)) },
             placeholder = "qwen3.8-flash",
             colors = colors,
+            testTag = "settings_model_input",
         )
         Spacer(Modifier.height(8.dp))
         SettingsFormField(
@@ -185,6 +188,7 @@ internal fun ModelSettingsSection(
             placeholder = "sk-...",
             colors = colors,
             secret = true,
+            testTag = "settings_apikey_input",
         )
 
         if (state.error != null) {
@@ -255,6 +259,7 @@ private fun SettingsFormField(
     placeholder: String,
     colors: PocketRunColors,
     secret: Boolean = false,
+    testTag: String? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, color = colors.muted, fontSize = 12.sp)
@@ -276,7 +281,9 @@ private fun SettingsFormField(
                 visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
                 textStyle = TextStyle(color = colors.text, fontSize = 14.sp),
                 cursorBrush = SolidColor(colors.accent),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
             )
         }
     }

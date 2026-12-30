@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,7 +124,9 @@ internal fun ChatDrawerSheet(
                         singleLine = true,
                         textStyle = TextStyle(color = colors.text, fontSize = 13.5.sp),
                         cursorBrush = SolidColor(colors.accent),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_drawer_search"),
                     )
                 }
                 if (state.drawerQuery.isNotEmpty()) {

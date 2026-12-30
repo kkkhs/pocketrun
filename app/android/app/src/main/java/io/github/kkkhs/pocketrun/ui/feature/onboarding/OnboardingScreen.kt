@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -215,6 +216,7 @@ internal fun OnboardingScreenContent(
                         placeholder = "HTTPS 接口地址",
                         colors = colors,
                         bg = colors.surfaceAlt,
+                        inputTestTag = "onboarding_endpoint_input",
                     )
                     CompactTextInput(
                         value = state.model,
@@ -222,6 +224,7 @@ internal fun OnboardingScreenContent(
                         placeholder = "模型名称",
                         colors = colors,
                         bg = colors.surfaceAlt,
+                        inputTestTag = "onboarding_model_input",
                     )
                     Box(
                         contentAlignment = Alignment.CenterStart,
@@ -239,7 +242,9 @@ internal fun OnboardingScreenContent(
                             visualTransformation = PasswordVisualTransformation(),
                             textStyle = TextStyle(color = colors.text, fontSize = 14.5.sp),
                             cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_apikey_input"),
                         )
                     }
                 }

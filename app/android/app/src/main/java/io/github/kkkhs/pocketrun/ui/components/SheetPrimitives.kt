@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -152,6 +153,7 @@ internal fun CompactTextInput(
     colors: PocketRunColors,
     bg: Color,
     modifier: Modifier = Modifier,
+    inputTestTag: String? = null,
 ) {
     Box(
         contentAlignment = Alignment.CenterStart,
@@ -169,7 +171,9 @@ internal fun CompactTextInput(
             singleLine = true,
             textStyle = TextStyle(color = colors.text, fontSize = 14.5.sp),
             cursorBrush = SolidColor(colors.accent),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier),
         )
     }
 }

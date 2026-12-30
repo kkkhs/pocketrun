@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -104,6 +105,7 @@ internal fun CreateScheduledTaskSheet(
                 placeholder = "任务名称，如：每日科技早报",
                 colors = colors,
                 bg = colors.surfaceAlt,
+                inputTestTag = "task_sheet_title",
             )
 
             Box(
@@ -129,7 +131,9 @@ internal fun CreateScheduledTaskSheet(
                     maxLines = 5,
                     textStyle = TextStyle(color = colors.text, fontSize = 14.sp, lineHeight = 20.sp),
                     cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("task_sheet_prompt"),
                 )
             }
 

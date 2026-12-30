@@ -38,6 +38,7 @@ androidx.compose.ui:ui-geometry-android:1.8.1=debugCompileClasspath,debugRuntime
 androidx.compose.ui:ui-geometry:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath
 androidx.compose.ui:ui-graphics-android:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath
 androidx.compose.ui:ui-graphics:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath
+androidx.compose.ui:ui-test-manifest:1.8.1=debugCompileClasspath,debugRuntimeClasspath
 androidx.compose.ui:ui-text-android:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath
 androidx.compose.ui:ui-text:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath
 androidx.compose.ui:ui-unit-android:1.8.1=debugCompileClasspath,debugRuntimeClasspath,releaseCompileClasspath,releaseRuntimeClasspath

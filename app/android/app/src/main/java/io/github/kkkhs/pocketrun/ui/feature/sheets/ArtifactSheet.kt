@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -199,7 +200,8 @@ internal fun ArtifactSheetContent(
                             .heightIn(min = 220.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surfaceAlt)
-                            .padding(14.dp),
+                            .padding(14.dp)
+                            .testTag("artifact_editor_input"),
                     )
                 }
             }
