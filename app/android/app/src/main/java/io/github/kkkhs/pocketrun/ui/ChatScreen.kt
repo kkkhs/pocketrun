@@ -103,7 +103,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kkkhs.pocketrun.ClipboardSuggestion
-import io.github.kkkhs.pocketrun.PocketRunAccessibilityService
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.VoiceInputSession
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
@@ -112,6 +111,7 @@ import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatMessage
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
+import io.github.kkkhs.pocketrun.taskhost.DisplayEngineKind
 import io.github.kkkhs.pocketrun.taskhost.ChatToolTrace
 import io.github.kkkhs.pocketrun.taskhost.InboxItemStatus
 import java.io.File
@@ -970,7 +970,8 @@ internal fun ChatScreen(
                                     runtimeState = chatRuntime,
                                     isActiveTurn = isActiveTurn,
                                     elapsedSec = elapsedSec,
-                                    displayId = readiness.displayId,
+                                    activeEngine = readiness.activeEngine,
+                                    virtualDisplayId = readiness.virtualDisplayId,
                                     onApprove = { nonce ->
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         scope.launch {
@@ -1157,7 +1158,6 @@ internal fun ChatScreen(
             }
 
             // Unified Gemini / ChatGPT / DeepSeek 2-row floating composer card with crisp sculpted border
-            val displayReady = readiness.displayReady && (readiness.displayId ?: 0) > 0
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -1375,14 +1375,8 @@ internal fun ChatScreen(
                         }
 
                         // Phone Twin live capability toggle (dedicated to Wireless ADB Virtual Display)
-                        val activeVdId = if (displayReady) {
-                            readiness.displayId?.takeIf {
-                                it > 0 && it != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
-                            }
-                        } else {
-                            null
-                        }
-                        val virtualDisplayReady = activeVdId != null
+                        val activeVdId = readiness.virtualDisplayId
+                        val virtualDisplayReady = readiness.virtualDisplayReady && activeVdId != null
                         if (virtualDisplayReady || developerMode) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1947,7 +1941,8 @@ private fun LiveRuntimeBlock(
     runtimeState: ChatRuntimeStatus,
     isActiveTurn: Boolean,
     elapsedSec: Int,
-    displayId: Int?,
+    activeEngine: DisplayEngineKind,
+    virtualDisplayId: Int?,
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onContinue: () -> Unit,
@@ -2007,8 +2002,9 @@ private fun LiveRuntimeBlock(
         }
 
         // Inline mini virtual-screen strip ONLY when this turn actually uses a Wireless-ADB virtual display
-        if (turnUsesVirtualDisplay && isActiveTurn && displayId != null && displayId > 0 &&
-            displayId != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+        if (turnUsesVirtualDisplay && isActiveTurn &&
+            activeEngine == DisplayEngineKind.VIRTUAL_DISPLAY &&
+            virtualDisplayId != null && virtualDisplayId > 0
         ) {
             val previewBmp = remember(runtimeState.latestPreviewUri) {
                 runtimeState.latestPreviewUri?.let { uriStr ->
@@ -2025,7 +2021,7 @@ private fun LiveRuntimeBlock(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surfaceAlt)
-                    .clickable { onOpenVirtualDisplay(displayId) }
+                    .clickable { onOpenVirtualDisplay(virtualDisplayId) }
                     .padding(10.dp),
             ) {
                 if (previewBmp != null) {

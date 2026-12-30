@@ -46,8 +46,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.kkkhs.pocketrun.AppControlMode
-import io.github.kkkhs.pocketrun.PocketRunAccessibilityService
+import io.github.kkkhs.pocketrun.engine.control.AppControlMode
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.ThemePreference
 import io.github.kkkhs.pocketrun.taskhost.ChatApprovalMode
@@ -581,8 +580,7 @@ internal fun SettingsScreen(
 
             // Device & Engine capabilities card
             SettingsGroupCard(title = "本机能力与高级选项", colors = colors) {
-                val vdReady = readiness.displayReady &&
-                    readiness.displayId != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+                val vdReady = readiness.virtualDisplayReady
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

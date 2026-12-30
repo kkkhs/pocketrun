@@ -643,10 +643,13 @@ class TaskHost private constructor(
         is ParsedAction.AppSwipe,
         is ParsedAction.AppInputText,
         is ParsedAction.AppPressKey -> {
-            val target = snapshot("Typed Binder virtual display") { capabilities.currentDisplayTarget() }
+            val target = snapshot("Display control") { capabilities.currentDisplayTarget() }
             requireUid(target.packageUid)
-            if (!target.backendReady || target.displayId <= 0 || target.displayEpoch <= 0) {
-                throw ToolValidationException("DISPLAY_NOT_READY", "Virtual display is not active; connect wireless ADB and start a virtual display first.")
+            if (!isValidDisplayTarget(target)) {
+                throw ToolValidationException(
+                    "DISPLAY_NOT_READY",
+                    "No display control engine is active; enable Accessibility Service or start a virtual display first.",
+                )
             }
             val displayAction = when (action) {
                 is ParsedAction.OpenApp -> DisplayAction.OpenApp(action.packageName)
@@ -665,7 +668,7 @@ class TaskHost private constructor(
             if (!target.backendReady) {
                 throw ToolValidationException("BACKEND_NOT_READY", "Typed Binder virtual-display backend is not ready.")
             }
-            if (target.displayId <= 0 || target.displayEpoch <= 0) {
+            if (target.engineKind != DisplayEngineKind.VIRTUAL_DISPLAY || !isValidDisplayTarget(target)) {
                 throw ToolValidationException("INVALID_DISPLAY_TARGET", "Owned virtual display target is invalid.")
             }
             if (action.expectedDisplayId != target.displayId ||
@@ -780,6 +783,7 @@ class TaskHost private constructor(
                 val current = capabilities.currentDisplayTarget()
                 when {
                     !current.backendReady -> "BACKEND_DEATH"
+                    !isValidDisplayTarget(current) -> "TARGET_CHANGED"
                     current != binding.target -> "TARGET_CHANGED"
                     else -> null
                 }
@@ -861,6 +865,7 @@ class TaskHost private constructor(
             is Binding.Display -> {
                 parts += listOf(
                     "packageUid" to binding.target.packageUid.toString(),
+                    "engineKind" to binding.target.engineKind.wireName,
                     "displayEpoch" to binding.target.displayEpoch.toString(),
                     "displayId" to binding.target.displayId.toString(),
                 )
@@ -963,15 +968,27 @@ class TaskHost private constructor(
             is ParsedAction.WriteWorkspaceFile -> "写入工作区文件 ${act.path}（${act.content.toByteArray(Charsets.UTF_8).size} 字节） · UID ${value.target.packageUid}"
             else -> "工作区 · UID ${value.target.packageUid}"
         }
-        is Binding.Display -> when (val act = value.action) {
-            is DisplayAction.OpenApp -> "虚拟屏 #${value.target.displayId} · 打开应用 ${act.packageName} · epoch ${value.target.displayEpoch}"
-            DisplayAction.ObserveScreen -> "虚拟屏 #${value.target.displayId} · 读取界面控件与画面 · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppTap -> "虚拟屏 #${value.target.displayId} · 点击 (${act.x}, ${act.y}) · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppSwipe -> "虚拟屏 #${value.target.displayId} · 滑动 (${act.x1},${act.y1})→(${act.x2},${act.y2}) · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppInputText -> "虚拟屏 #${value.target.displayId} · 输入文本（${act.text.length} 字）· epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppPressKey -> "虚拟屏 #${value.target.displayId} · 按下按键 ${act.key} · epoch ${value.target.displayEpoch}"
-            else -> "virtual display ${value.target.displayId} · epoch ${value.target.displayEpoch} · PocketRun UID ${value.target.packageUid}"
+        is Binding.Display -> {
+            val prefix = when (value.target.engineKind) {
+                DisplayEngineKind.ACCESSIBILITY -> "无障碍直控"
+                else -> "虚拟屏 #${value.target.displayId}"
+            }
+            when (val act = value.action) {
+                is DisplayAction.OpenApp -> "$prefix · 打开应用 ${act.packageName} · epoch ${value.target.displayEpoch}"
+                DisplayAction.ObserveScreen -> "$prefix · 读取界面控件与画面 · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppTap -> "$prefix · 点击 (${act.x}, ${act.y}) · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppSwipe -> "$prefix · 滑动 (${act.x1},${act.y1})→(${act.x2},${act.y2}) · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppInputText -> "$prefix · 输入文本（${act.text.length} 字）· epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppPressKey -> "$prefix · 按下按键 ${act.key} · epoch ${value.target.displayEpoch}"
+                else -> "virtual display ${value.target.displayId} · epoch ${value.target.displayEpoch} · PocketRun UID ${value.target.packageUid}"
+            }
         }
+    }
+
+    private fun isValidDisplayTarget(target: DisplayTarget): Boolean = when (target.engineKind) {
+        DisplayEngineKind.VIRTUAL_DISPLAY -> target.backendReady && target.displayEpoch > 0L && target.displayId > 0
+        DisplayEngineKind.ACCESSIBILITY -> target.backendReady && target.displayEpoch > 0L && target.displayId == 0
+        DisplayEngineKind.NONE -> false
     }
 
     private fun requireUid(uid: Int) {
@@ -1018,7 +1035,7 @@ class TaskHost private constructor(
             override val backendEpoch = "workspace-root:${target.packageUid}"
         }
         data class Display(val target: DisplayTarget, val action: DisplayAction) : Binding {
-            override val backendEpoch = "display:${target.displayEpoch}:${target.displayId}:${target.packageUid}"
+            override val backendEpoch = target.backendEpoch()
         }
     }
 

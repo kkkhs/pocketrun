@@ -11,7 +11,7 @@ class MainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         if (!isDisplayDemoProcess()) {
-            // Eagerly register BinderTaskHostDisplayPort before UI starts.
+            // Eagerly register DeviceControlRouter before UI starts.
             runtime.adb.getBackendStatus()
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import io.github.kkkhs.pocketrun.PocketRunAccessibilityService
 import io.github.kkkhs.pocketrun.PocketRunRuntime
 import io.github.kkkhs.pocketrun.QuickPromptActivity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,10 +68,10 @@ internal fun PocketRunApp(
     LaunchedEffect(twinTriggerCount, bootstrapped) {
         if (bootstrapped && twinTriggerCount > 0) {
             route = AppRoute.CHAT
-            val id = readiness.displayId
-            if (readiness.displayReady && id != null && id > 0 && id != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID) {
-                activeVirtualDisplayId = id
-            } else if (readiness.displayReady && id == PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID) {
+            val virtualId = readiness.virtualDisplayId
+            if (readiness.virtualDisplayReady && virtualId != null) {
+                activeVirtualDisplayId = virtualId
+            } else if (readiness.accessibilityReady) {
                 showLiveScreenSheet = true
             } else {
                 showWirelessSheet = true

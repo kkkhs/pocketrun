@@ -15,6 +15,8 @@ import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.anthropic.models.messages.MessageParam
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
+import io.github.kkkhs.pocketrun.engine.control.AppControlMode
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxCodec
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxItem
 import io.github.kkkhs.pocketrun.taskhost.AgentInboxStore
@@ -197,7 +199,7 @@ internal class PocketRunController(private val context: Context) : Closeable {
     private val _developerMode = MutableStateFlow(chatPrefs.getBoolean(KEY_DEVELOPER_MODE, false))
     val developerMode: StateFlow<Boolean> = _developerMode.asStateFlow()
 
-    val accessibilityState: StateFlow<AccessibilityServiceState> = PocketRunAccessibilityService.state
+    val accessibilityState: StateFlow<AccessibilityServiceState> = AccessibilityBridge.processBridge.state
 
     private val _appControlMode = MutableStateFlow(
         AppControlMode.fromWire(chatPrefs.getString(KEY_APP_CONTROL_MODE, null)),
@@ -397,12 +399,8 @@ internal class PocketRunController(private val context: Context) : Closeable {
         val localClock = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", java.util.Locale.CHINA).format(java.util.Date())
         val timeZone = java.util.TimeZone.getDefault().id
         val enabledTasks = _scheduledTasks.value.count { it.enabled }
-        val activeEngine = when {
-            !ready.displayReady -> "none"
-            ready.displayId == PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID -> "accessibility"
-            else -> "virtual_display"
-        }
-        val fgApp = PocketRunAccessibilityService.state.value.foregroundPackage
+        val activeEngine = ready.activeEngine.wireName
+        val fgApp = accessibilityState.value.foregroundPackage
         val fgHint = if (fgApp.isNotBlank()) "; foregroundApp=$fgApp" else ""
         val extraHint = if (extraObservation.isNotBlank()) "; $extraObservation" else ""
         val observation = "localDateTime=$localClock [$timeZone]; webSearchReady=true; scheduledTasksEnabled=$enabledTasks; " +

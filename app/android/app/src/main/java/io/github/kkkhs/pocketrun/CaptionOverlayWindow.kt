@@ -24,7 +24,7 @@ internal data class CaptionOverlayState(
     val visible: Boolean = false,
     val stageLabel: String = "准备就绪",
     val captionText: String = "",
-    val dotColor: Int = Color.parseColor("#3B82F6"),
+    val dotColor: Int = 0xFF3B82F6.toInt(),
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
     val isBusy: Boolean = false,

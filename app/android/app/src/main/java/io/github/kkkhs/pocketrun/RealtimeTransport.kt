@@ -23,6 +23,16 @@ data class WebSocketRealtimeConfig(
     val enableAcousticEchoCanceler: Boolean = true,
 )
 
+/** Reserved PCM audio frame I/O contract for future [RealtimeTransportMode.WEBSOCKET_DUPLEX] engines. */
+internal interface DuplexAudioFramePort : Closeable {
+    val sampleRateHz: Int
+    val aecEnabled: Boolean
+    fun startCapture(onPcmFrame: (ByteArray) -> Unit): Boolean
+    fun stopCapture()
+    fun playPcmChunk(pcm: ByteArray): Boolean
+    fun stopPlayback()
+}
+
 enum class LiveScreenPhase {
     IDLE,
     LISTENING,

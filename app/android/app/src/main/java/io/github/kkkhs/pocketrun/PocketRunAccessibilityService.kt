@@ -15,17 +15,14 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityControlDriver
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
-import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 internal data class AccessibilityServiceState(
     val connected: Boolean = false,
@@ -47,6 +44,7 @@ internal data class LaunchConfirmation(
  * smooth gestures with visual pointer ripples, floating live captions, and foreground launch verification.
  */
 class PocketRunAccessibilityService : AccessibilityService() {
+    private val bridge: AccessibilityBridge = AccessibilityBridge.processBridge
     private val screenshotExecutor = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-A11yShot") }
     private var cursorOverlay: CursorOverlayWindow? = null
     private var captionOverlay: CaptionOverlayWindow? = null
@@ -55,23 +53,38 @@ class PocketRunAccessibilityService : AccessibilityService() {
     private var launchWatchPackage: String? = null
     private var launchWatchLatch: CountDownLatch? = null
 
+    private val controlDriver: AccessibilityControlDriver = object : AccessibilityControlDriver {
+        override fun activeForegroundPackage(): String = this@PocketRunAccessibilityService.activeForegroundPackage()
+        override fun currentScreenSize(): Pair<Int, Int> = this@PocketRunAccessibilityService.currentScreenSize()
+        override fun captureScreenAttachment(): ChatImageAttachment? = this@PocketRunAccessibilityService.captureScreenAttachment()
+        override fun dumpNormalizedUiTree(displayId: Int): UiTreeCodec.Tree =
+            this@PocketRunAccessibilityService.dumpNormalizedUiTree(displayId)
+        override fun tap(virtualX: Int, virtualY: Int, showCursor: Boolean): Boolean =
+            this@PocketRunAccessibilityService.tap(virtualX, virtualY, showCursor)
+        override fun swipe(
+            vx1: Int,
+            vy1: Int,
+            vx2: Int,
+            vy2: Int,
+            durationMs: Int,
+            showCursor: Boolean,
+        ): Boolean = this@PocketRunAccessibilityService.swipe(vx1, vy1, vx2, vy2, durationMs, showCursor)
+        override fun inputText(text: String): Boolean = this@PocketRunAccessibilityService.inputText(text)
+        override fun pressKey(key: String): Boolean = this@PocketRunAccessibilityService.pressKey(key)
+        override fun openAppAndConfirm(packageName: String, timeoutMs: Long): LaunchConfirmation =
+            this@PocketRunAccessibilityService.openAppAndConfirm(packageName, timeoutMs)
+        override fun updateCaptionOverlay(state: CaptionOverlayState) =
+            this@PocketRunAccessibilityService.updateCaptionOverlay(state)
+        override fun setCaptionCallbacks(callbacks: CaptionOverlayCallbacks?) =
+            this@PocketRunAccessibilityService.setCaptionCallbacks(callbacks)
+        override fun dismissOverlays() = this@PocketRunAccessibilityService.dismissOverlays()
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
-        val epoch = EPOCH_SEQ.incrementAndGet()
         cursorOverlay = CursorOverlayWindow(this)
-        captionOverlay = CaptionOverlayWindow(this).apply {
-            setCallbacks(pendingCaptionCallbacks)
-        }
-        val (w, h) = currentScreenSize()
-        activeInstance.set(this)
-        _state.value = AccessibilityServiceState(
-            connected = true,
-            epoch = epoch,
-            foregroundPackage = activeForegroundPackage(),
-            screenWidth = w,
-            screenHeight = h,
-        )
-        pendingCaptionState?.let { captionOverlay?.update(it) }
+        captionOverlay = CaptionOverlayWindow(this)
+        bridge.attach(controlDriver)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -80,14 +93,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
             val pkg = event.packageName?.toString()?.trim().orEmpty()
             if (pkg.isNotEmpty() && pkg != "com.android.systemui") {
                 val (w, h) = currentScreenSize()
-                val cur = _state.value
-                if (cur.foregroundPackage != pkg || cur.screenWidth != w || cur.screenHeight != h) {
-                    _state.value = cur.copy(
-                        foregroundPackage = pkg,
-                        screenWidth = w,
-                        screenHeight = h,
-                    )
-                }
+                bridge.onWindowStateChanged(controlDriver, pkg, w, h)
                 synchronized(watchLock) {
                     if (launchWatchPackage != null && pkg == launchWatchPackage) {
                         launchWatchLatch?.countDown()
@@ -113,30 +119,22 @@ class PocketRunAccessibilityService : AccessibilityService() {
     }
 
     private fun teardown() {
-        val oldEpoch = _state.value.epoch
-        val removed = activeInstance.compareAndSet(this, null)
         runCatching { cursorOverlay?.dismiss() }
         runCatching { captionOverlay?.dismiss() }
         cursorOverlay = null
         captionOverlay = null
-        if (removed) {
-            _state.value = _state.value.copy(connected = false)
-            disconnectListeners.forEach { listener -> runCatching { listener(oldEpoch) } }
-        }
+        bridge.detach(controlDriver)
     }
 
     internal fun updateCaptionOverlay(state: CaptionOverlayState) {
-        pendingCaptionState = state
         captionOverlay?.update(state)
     }
 
     internal fun setCaptionCallbacks(callbacks: CaptionOverlayCallbacks?) {
-        pendingCaptionCallbacks = callbacks
         captionOverlay?.setCallbacks(callbacks)
     }
 
     internal fun dismissOverlays() {
-        pendingCaptionState = CaptionOverlayState(visible = false)
         cursorOverlay?.dismiss()
         captionOverlay?.dismiss()
     }
@@ -155,8 +153,11 @@ class PocketRunAccessibilityService : AccessibilityService() {
                 pkg
             }
             .orEmpty()
-        return fromWindows.ifBlank { _state.value.foregroundPackage }
+        return fromWindows.ifBlank { bridge.state.value.foregroundPackage }
     }
+
+    internal fun captureScreenAttachment(): ChatImageAttachment? =
+        captureScreenAttachment(applicationContext)
 
     /**
      * Captures a clean live screenshot of the underlying app (Android 11+ API 30+)
@@ -219,7 +220,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
      * Dumps the active app's Accessibility UI tree normalized to PocketRun's 720x1280 coordinate space,
      * automatically skipping accessibility overlays and IME windows.
      */
-    internal fun dumpNormalizedUiTree(displayId: Int = ACCESSIBILITY_DISPLAY_ID): UiTreeCodec.Tree {
+    internal fun dumpNormalizedUiTree(displayId: Int = Display.DEFAULT_DISPLAY): UiTreeCodec.Tree {
         val root = selectTargetWindowRoot(skipSelfIfOtherExists = false)
             ?: return UiTreeCodec.Tree(displayId, UiTreeCodec.Status.RootUnavailable, false, emptyList())
         val (screenW, screenH) = currentScreenSize()
@@ -510,25 +511,6 @@ class PocketRunAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             @Suppress("DEPRECATION")
             runCatching { recycle() }
-        }
-    }
-
-    companion object {
-        const val ACCESSIBILITY_DISPLAY_ID = 900_001
-        private val EPOCH_SEQ = AtomicLong(100L)
-        private val activeInstance = AtomicReference<PocketRunAccessibilityService?>(null)
-        private val disconnectListeners = CopyOnWriteArraySet<(Long) -> Unit>()
-        @Volatile private var pendingCaptionState: CaptionOverlayState? = null
-        @Volatile private var pendingCaptionCallbacks: CaptionOverlayCallbacks? = null
-
-        private val _state = MutableStateFlow(AccessibilityServiceState())
-        internal val state: StateFlow<AccessibilityServiceState> = _state.asStateFlow()
-
-        internal fun current(): PocketRunAccessibilityService? = activeInstance.get()
-
-        internal fun addDisconnectListener(listener: (Long) -> Unit): () -> Unit {
-            disconnectListeners.add(listener)
-            return { disconnectListeners.remove(listener) }
         }
     }
 }

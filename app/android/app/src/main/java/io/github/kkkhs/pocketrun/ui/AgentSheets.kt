@@ -1704,7 +1704,16 @@ internal fun DiagnosticsSheet(
                 DiagRow("应用 UID", Process.myUid().toString(), colors)
                 DiagRow("无线 ADB", if (adbStatus.connected) "已连接 (UID ${adbStatus.uid})" else "未连接", colors)
                 DiagRow("Shell 后端", if (backendInfo.running) "运行中 (PID ${backendInfo.pid}, UID ${backendInfo.uid})" else "未启动", colors)
-                DiagRow("手机分身虚拟屏", if (readiness.displayReady) "已就绪 (display #${readiness.displayId})" else "未开启", colors)
+                DiagRow(
+                    "手机分身虚拟屏",
+                    if (readiness.virtualDisplayReady) "已就绪 (display #${readiness.virtualDisplayId})" else "未开启",
+                    colors,
+                )
+                DiagRow(
+                    "无障碍直控",
+                    if (readiness.accessibilityReady) "已就绪 (当前引擎: ${readiness.activeEngine.wireName})" else "未开启",
+                    colors,
+                )
                 DiagRow("内置 Linux 沙箱", if (readiness.linuxReady) "已就绪 (${readiness.rootfsGeneration})" else "首次使用时自动准备", colors)
             }
 

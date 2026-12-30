@@ -7,6 +7,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityControlBackend
+import io.github.kkkhs.pocketrun.engine.control.AppControlMode
+import io.github.kkkhs.pocketrun.engine.control.BaseDisplayControlPort
+import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
+import io.github.kkkhs.pocketrun.engine.control.VirtualDisplayControlBackend
 import io.github.kkkhs.pocketrun.taskhost.TaskHostDisplayPortRegistry
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -58,16 +64,19 @@ class AdbController(
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-AdbWorker") }
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "PocketRun-AdbTimer") }
     val backend = PrivilegedBackendController(context)
-    private val taskHostDisplayRegistration = TaskHostDisplayPortRegistry.install(
-        CompositeTaskHostDisplayPort(
-            virtualPort = BinderTaskHostDisplayPort(backend, context.packageName),
-            accessibilityPort = AccessibilityTaskHostDisplayPort(
-                context = context,
+    internal val controlRouter: DeviceControlRouter = DeviceControlRouter.withModeProvider(
+        virtualPort = BaseDisplayControlPort(
+            backend = VirtualDisplayControlBackend(backend, context.packageName),
+        ),
+        accessibilityPort = BaseDisplayControlPort(
+            backend = AccessibilityControlBackend(
+                bridge = AccessibilityBridge.processBridge,
                 showCursorProvider = showCursorProvider,
             ),
-            modeProvider = controlModeProvider,
         ),
+        modeProvider = controlModeProvider,
     )
+    private val taskHostDisplayRegistration = TaskHostDisplayPortRegistry.install(controlRouter)
 
     private var active: Operation? = null
     private var backendBusy = false

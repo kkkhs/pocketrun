@@ -1,42 +1,67 @@
 package io.github.kkkhs.pocketrun
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.graphics.Color
-import android.os.Handler
-import android.os.Looper
-import androidx.core.content.ContextCompat
+import io.github.kkkhs.pocketrun.engine.control.AccessibilityBridge
+import io.github.kkkhs.pocketrun.engine.live.AndroidLiveForegroundPort
+import io.github.kkkhs.pocketrun.engine.live.AndroidLiveVoiceOutputPort
+import io.github.kkkhs.pocketrun.engine.live.BridgeLiveOverlayPort
+import io.github.kkkhs.pocketrun.engine.live.BridgeLiveScreenCapturePort
+import io.github.kkkhs.pocketrun.engine.live.ControllerLiveChatTurnPort
+import io.github.kkkhs.pocketrun.engine.live.LiveChatTurnPort
+import io.github.kkkhs.pocketrun.engine.live.LiveForegroundPort
+import io.github.kkkhs.pocketrun.engine.live.LiveOverlayPort
+import io.github.kkkhs.pocketrun.engine.live.LiveScreenCapturePort
+import io.github.kkkhs.pocketrun.engine.live.LiveScreenTimings
+import io.github.kkkhs.pocketrun.engine.live.LiveVoiceOutputPort
 import io.github.kkkhs.pocketrun.taskhost.ChatImageAttachment
 import io.github.kkkhs.pocketrun.taskhost.ChatPhase
 import io.github.kkkhs.pocketrun.taskhost.ChatRuntimeStatus
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Hands-free Realtime Voice + Live Screen Assistant controller built cleanly on top of:
- * - PocketRunAccessibilityService (live screen capture + UI tree + gestures + zero-permission overlays)
- * - PocketRunController / ChatEngine (any configured multimodal or chat LLM)
- * - VoiceInputSession (SpeechRecognizer) + VoiceReadAloudController (TTS with barge-in)
- * - AgentForegroundService (persistent status-bar live capsule with chronometer & 1-tap Stop)
+ * Hands-free Realtime Voice + Live Screen Assistant controller driven purely by 5 narrow ports
+ * ([LiveScreenCapturePort], [LiveOverlayPort], [LiveChatTurnPort], [LiveVoiceOutputPort],
+ * [LiveForegroundPort]) and injectable coroutine dispatchers so the full state machine can be
+ * verified in pure JVM tests with zero Android framework static calls.
  */
 internal class LiveVoiceScreenController(
-    private val context: Context,
-    private val agent: PocketRunController,
+    private val capturePort: LiveScreenCapturePort,
+    private val overlayPort: LiveOverlayPort,
+    private val chatTurnPort: LiveChatTurnPort,
+    private val voicePort: LiveVoiceOutputPort,
+    private val foregroundPort: LiveForegroundPort,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val captureDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val timings: LiveScreenTimings = LiveScreenTimings(),
 ) : RealtimeSessionTransport {
+    constructor(
+        context: Context,
+        agent: PocketRunController,
+        bridge: AccessibilityBridge = AccessibilityBridge.processBridge,
+    ) : this(
+        capturePort = BridgeLiveScreenCapturePort(bridge),
+        overlayPort = BridgeLiveOverlayPort(bridge, agent.showCaptionOverlay),
+        chatTurnPort = ControllerLiveChatTurnPort(agent),
+        voicePort = AndroidLiveVoiceOutputPort(context, agent),
+        foregroundPort = AndroidLiveForegroundPort(context) { isActive ->
+            agent.isLiveScreenActive = isActive
+        },
+    )
+
     override val mode: RealtimeTransportMode = RealtimeTransportMode.MULTIMODAL_TURN
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val captureExecutor = Executors.newSingleThreadExecutor { Thread(it, "PocketRun-LiveCapture") }
-
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _state = MutableStateFlow(LiveScreenUiState())
     override val state: StateFlow<LiveScreenUiState> = _state.asStateFlow()
 
@@ -48,14 +73,17 @@ internal class LiveVoiceScreenController(
     @Volatile private var wasSpeakingLive: Boolean = false
     @Volatile private var waitingForTurnCompletion: Boolean = false
 
-    private var voiceSession: VoiceInputSession? = null
-    private val unregisterDisconnect = PocketRunAccessibilityService.addDisconnectListener {
+    private var homeJob: Job? = null
+    private var listenScheduleJob: Job? = null
+    private var captureJob: Job? = null
+
+    private val disconnectRegistration = capturePort.subscribeDisconnect {
         if (active) {
             stopSession("无障碍服务已断开，实时看屏已自动停止")
         }
     }
 
-    private val overlayCallbacks = object : CaptionOverlayCallbacks {
+    internal val overlayCallbacks: CaptionOverlayCallbacks = object : CaptionOverlayCallbacks {
         override fun onMicOrInterruptTap() {
             triggerMicOrInterrupt()
         }
@@ -65,7 +93,10 @@ internal class LiveVoiceScreenController(
         }
 
         override fun onAskCurrentScreen() {
-            submitPrompt("请帮我看看当前手机屏幕上显示了什么，用简短口语化的 2～3 句话总结重点并告诉我下一步可以做什么。", captureScreen = true)
+            submitPrompt(
+                "请帮我看看当前手机屏幕上显示了什么，用简短口语化的 2～3 句话总结重点并告诉我下一步可以做什么。",
+                captureScreen = true,
+            )
         }
 
         override fun onApprove(nonce: String, approved: Boolean) {
@@ -79,12 +110,12 @@ internal class LiveVoiceScreenController(
 
     init {
         scope.launch {
-            agent.chatRuntime.collect { status ->
+            chatTurnPort.chatRuntime.collect { status ->
                 if (active) onChatRuntimeChanged(status)
             }
         }
         scope.launch {
-            agent.speakingItemId.collect { speakingId ->
+            voicePort.speakingItemId.collect { speakingId ->
                 if (!active) return@collect
                 val nowSpeaking = speakingId == LIVE_SPEAK_ITEM_ID
                 if (wasSpeakingLive && !nowSpeaking) {
@@ -105,9 +136,10 @@ internal class LiveVoiceScreenController(
     }
 
     override fun startSession(minimizeToHome: Boolean): Boolean {
-        val service = PocketRunAccessibilityService.current() ?: return false
+        if (!capturePort.isConnected) return false
+        cancelPendingJobs()
         active = true
-        agent.isLiveScreenActive = true
+        foregroundPort.setSessionActive(true)
         visionSupportedForCurrentModel = true
         lastPromptForVisionRetry = null
         lastSpokenMessageId = null
@@ -115,15 +147,11 @@ internal class LiveVoiceScreenController(
         waitingForTurnCompletion = false
         sessionConversationId = null
 
-        // Ensure app control uses Accessibility when Live Screen is active (unless user explicitly connected virtual display)
-        service.setCaptionCallbacks(overlayCallbacks)
+        overlayPort.setCallbacks(overlayCallbacks)
 
-        val micGranted = hasRecordAudioPermission()
-        val srAvailable = VoiceInputSession.isDirectRecognitionAvailable(context)
-        val voiceReady = micGranted && srAvailable
+        val voiceReady = voicePort.hasMicPermission() && voicePort.isDirectSpeechAvailable()
 
-        AgentForegroundService.startLiveScreen(
-            context = context,
+        foregroundPort.startLiveScreen(
             title = "PocketRun 实时看屏进行中",
             body = if (voiceReady) "正在聆听你的语音指令 · 点停止可随时退出" else "悬浮窗已就绪 · 点击「看当前屏」或「打字」开始",
             withMicrophone = voiceReady,
@@ -142,28 +170,31 @@ internal class LiveVoiceScreenController(
         )
 
         if (minimizeToHome) {
-            mainHandler.postDelayed({
+            homeJob = scope.launch {
+                if (timings.minimizeDelayMs > 0L) delay(timings.minimizeDelayMs)
                 if (active) {
-                    PocketRunAccessibilityService.current()?.pressKey("HOME")
+                    capturePort.pressHome()
                 }
-            }, 220L)
+            }
         }
         if (voiceReady) {
-            mainHandler.postDelayed({
+            listenScheduleJob = scope.launch {
+                if (timings.initialListenDelayMs > 0L) delay(timings.initialListenDelayMs)
                 if (active && !waitingForTurnCompletion) startListeningInternal()
-            }, 480L)
+            }
         }
         return true
     }
 
     override fun triggerMicOrInterrupt() {
         if (!active) return
-        if (agent.speakingItemId.value == LIVE_SPEAK_ITEM_ID) {
-            agent.stopSpeaking()
+        if (voicePort.speakingItemId.value == LIVE_SPEAK_ITEM_ID || _state.value.phase == LiveScreenPhase.SPEAKING) {
+            voicePort.stopSpeaking()
             wasSpeakingLive = false
         }
         if (_state.value.phase == LiveScreenPhase.LISTENING) {
-            stopListeningInternal()
+            listenScheduleJob?.cancel()
+            voicePort.stopListening()
             publishState(
                 phase = LiveScreenPhase.IDLE,
                 stageLabel = "已暂停收音",
@@ -172,7 +203,7 @@ internal class LiveVoiceScreenController(
             return
         }
         if (waitingForTurnCompletion) return
-        if (!hasRecordAudioPermission() || !VoiceInputSession.isDirectRecognitionAvailable(context)) {
+        if (!voicePort.hasMicPermission() || !voicePort.isDirectSpeechAvailable()) {
             publishState(
                 phase = LiveScreenPhase.IDLE,
                 stageLabel = "语音识别不可用",
@@ -186,8 +217,10 @@ internal class LiveVoiceScreenController(
     override fun submitPrompt(prompt: String, captureScreen: Boolean) {
         val clean = prompt.trim()
         if (!active || clean.isEmpty()) return
-        stopListeningInternal()
-        agent.stopSpeaking()
+        listenScheduleJob?.cancel()
+        captureJob?.cancel()
+        voicePort.stopListening()
+        voicePort.stopSpeaking()
         wasSpeakingLive = false
         waitingForTurnCompletion = true
         lastPromptForVisionRetry = clean
@@ -198,56 +231,51 @@ internal class LiveVoiceScreenController(
             captionText = "「$clean」",
         )
 
-        captureExecutor.execute {
-            if (!active) return@execute
-            val service = PocketRunAccessibilityService.current()
-            val fgPkg = service?.activeForegroundPackage().orEmpty()
-            val screenshot: ChatImageAttachment? = if (captureScreen && visionSupportedForCurrentModel && service != null) {
-                runCatching { service.captureScreenAttachment(context) }.getOrNull()
-            } else {
-                null
-            }
-            val uiSummary = if (service != null) {
-                runCatching {
-                    val tree = service.dumpNormalizedUiTree()
-                    UiTreeSummaryFormatter.format(tree)
-                }.getOrNull()
-            } else {
-                null
-            }
-            val liveObservation = buildString {
-                append("liveScreenMode=true; foregroundApp=${uiSummary?.topPackage?.ifBlank { fgPkg } ?: fgPkg}")
-                if (uiSummary != null && uiSummary.elementCount > 0) {
-                    append("; liveUiNodeCount=${uiSummary.elementCount}; liveUiElements=\n")
-                    append(uiSummary.text.take(3_600))
+        captureJob = scope.launch {
+            val captured = withContext(captureDispatcher) {
+                if (!active) return@withContext null
+                val fgPkg = capturePort.activeForegroundPackage()
+                val screenshot: ChatImageAttachment? = if (captureScreen && visionSupportedForCurrentModel) {
+                    runCatching { capturePort.captureScreenAttachment() }.getOrNull()
+                } else {
+                    null
                 }
-            }
-            scope.launch {
-                if (!active) return@launch
-                publishState(
-                    phase = LiveScreenPhase.THINKING,
-                    stageLabel = "看屏思考中…",
-                    captionText = "「$clean」",
-                    foregroundPackage = uiSummary?.topPackage?.ifBlank { fgPkg } ?: fgPkg,
+                val uiSummary = runCatching { capturePort.dumpUiSummary() }.getOrNull()
+                val effectiveFg = uiSummary?.topPackage?.ifBlank { fgPkg } ?: fgPkg
+                val liveObservation = buildString {
+                    append("liveScreenMode=true; foregroundApp=$effectiveFg")
+                    if (uiSummary != null && uiSummary.elementCount > 0) {
+                        append("; liveUiNodeCount=${uiSummary.elementCount}; liveUiElements=\n")
+                        append(uiSummary.text.take(3_600))
+                    }
+                }
+                CapturedContext(effectiveFg, screenshot, liveObservation)
+            } ?: return@launch
+
+            if (!active) return@launch
+            publishState(
+                phase = LiveScreenPhase.THINKING,
+                stageLabel = "看屏思考中…",
+                captionText = "「$clean」",
+                foregroundPackage = captured.foregroundPackage,
+            )
+            runCatching {
+                chatTurnPort.sendLiveTurn(
+                    conversationId = sessionConversationId,
+                    prompt = clean,
+                    liveObservation = captured.liveObservation,
+                    image = captured.screenshot,
                 )
-                runCatching {
-                    agent.sendLiveScreenMessage(
-                        conversationId = sessionConversationId,
-                        prompt = clean,
-                        liveObservation = liveObservation,
-                        image = screenshot,
-                    )
-                }.onSuccess { status ->
-                    sessionConversationId = status.conversationId
-                }.onFailure { err ->
-                    waitingForTurnCompletion = false
-                    publishState(
-                        phase = LiveScreenPhase.ERROR,
-                        stageLabel = "发送失败",
-                        captionText = err.message ?: "请检查模型配置后重试",
-                        lastError = err.message,
-                    )
-                }
+            }.onSuccess { status ->
+                sessionConversationId = status.conversationId
+            }.onFailure { err ->
+                waitingForTurnCompletion = false
+                publishState(
+                    phase = LiveScreenPhase.ERROR,
+                    stageLabel = "发送失败",
+                    captionText = err.message ?: "请检查模型配置后重试",
+                    lastError = err.message,
+                )
             }
         }
     }
@@ -255,35 +283,35 @@ internal class LiveVoiceScreenController(
     override fun decideApproval(nonce: String, approved: Boolean) {
         if (!active || nonce.isBlank()) return
         scope.launch {
-            runCatching { agent.decideApproval(nonce, approved) }
+            runCatching { chatTurnPort.decideApproval(nonce, approved) }
         }
     }
 
     override fun stopSession(reason: String) {
         if (!active) return
         active = false
-        agent.isLiveScreenActive = false
+        cancelPendingJobs()
+        foregroundPort.setSessionActive(false)
         waitingForTurnCompletion = false
         wasSpeakingLive = false
         lastPromptForVisionRetry = null
-        stopListeningInternal()
-        agent.stopSpeaking()
-        if (agent.chatRuntime.value.phase in setOf(
+        voicePort.stopListening()
+        voicePort.stopSpeaking()
+        if (chatTurnPort.chatRuntime.value.phase in setOf(
                 ChatPhase.STREAMING,
                 ChatPhase.TOOL_EXECUTING,
                 ChatPhase.WAITING_APPROVAL,
             )
         ) {
-            scope.launch { runCatching { agent.cancelChatTurn() } }
+            scope.launch { runCatching { chatTurnPort.cancelTurn() } }
         }
-        PocketRunAccessibilityService.current()?.apply {
-            setCaptionCallbacks(null)
-            dismissOverlays()
-        }
-        AgentForegroundService.stop(context, notifyDone = false)
+        overlayPort.setCallbacks(null)
+        overlayPort.dismissAll()
+        foregroundPort.stopLiveScreen(notifyDone = false)
         _state.value = LiveScreenUiState(
             active = false,
             phase = LiveScreenPhase.IDLE,
+            transportMode = mode,
             stageLabel = reason,
             captionText = "",
             conversationId = sessionConversationId,
@@ -292,9 +320,18 @@ internal class LiveVoiceScreenController(
 
     override fun close() {
         stopSession("服务已关闭")
-        unregisterDisconnect()
+        disconnectRegistration.close()
+        voicePort.stopListening()
         scope.cancel()
-        captureExecutor.shutdownNow()
+    }
+
+    private fun cancelPendingJobs() {
+        homeJob?.cancel()
+        homeJob = null
+        listenScheduleJob?.cancel()
+        listenScheduleJob = null
+        captureJob?.cancel()
+        captureJob = null
     }
 
     private fun onChatRuntimeChanged(status: ChatRuntimeStatus) {
@@ -346,12 +383,13 @@ internal class LiveVoiceScreenController(
                 val msgKey = "${status.conversationId}:${reply.hashCode()}"
                 if (msgKey != lastSpokenMessageId) {
                     lastSpokenMessageId = msgKey
-                    if (agent.liveVoicePlayback.value) {
+                    if (voicePort.liveVoicePlayback.value) {
                         var unavailable = false
-                        agent.toggleSpeak(LIVE_SPEAK_ITEM_ID, reply) {
+                        voicePort.speak(LIVE_SPEAK_ITEM_ID, reply) {
                             unavailable = true
                         }
                         if (!unavailable) {
+                            wasSpeakingLive = true
                             publishState(
                                 phase = LiveScreenPhase.SPEAKING,
                                 stageLabel = "语音播报中…",
@@ -423,65 +461,52 @@ internal class LiveVoiceScreenController(
 
     private fun scheduleNextListenIfContinuous() {
         if (!active || !_state.value.continuousVoice) return
-        if (!hasRecordAudioPermission() || !VoiceInputSession.isDirectRecognitionAvailable(context)) return
-        mainHandler.postDelayed({
-            if (active && !waitingForTurnCompletion && agent.speakingItemId.value != LIVE_SPEAK_ITEM_ID) {
+        if (!voicePort.hasMicPermission() || !voicePort.isDirectSpeechAvailable()) return
+        listenScheduleJob?.cancel()
+        listenScheduleJob = scope.launch {
+            if (timings.continueListenDelayMs > 0L) delay(timings.continueListenDelayMs)
+            if (active && !waitingForTurnCompletion && voicePort.speakingItemId.value != LIVE_SPEAK_ITEM_ID) {
                 startListeningInternal()
             }
-        }, 450L)
-    }
-
-    private fun startListeningInternal() {
-        mainHandler.post {
-            if (!active) return@post
-            stopListeningOnMain()
-            val session = VoiceInputSession(
-                context = context,
-                onListeningChanged = { listening ->
-                    if (active && listening) {
-                        publishState(
-                            phase = LiveScreenPhase.LISTENING,
-                            stageLabel = "聆听中…",
-                            captionText = "请说出你想让助手在当前屏幕做的事…",
-                        )
-                    }
-                },
-                onPartialText = { partial ->
-                    if (active) {
-                        publishState(
-                            phase = LiveScreenPhase.LISTENING,
-                            stageLabel = "正在识别…",
-                            captionText = "「$partial」",
-                        )
-                    }
-                },
-                onFinalText = { finalText ->
-                    if (active) {
-                        submitPrompt(finalText, captureScreen = true)
-                    }
-                },
-                onError = { msg ->
-                    if (active && !waitingForTurnCompletion) {
-                        publishState(
-                            phase = LiveScreenPhase.IDLE,
-                            stageLabel = "点击「说话」继续",
-                            captionText = msg,
-                        )
-                    }
-                },
-            )
-            voiceSession = session
-            session.start()
         }
     }
 
-    private fun stopListeningInternal() {
-        mainHandler.post { stopListeningOnMain() }
-    }
-
-    private fun stopListeningOnMain() {
-        voiceSession?.destroy()
-        voiceSession = null
+    private fun startListeningInternal() {
+        if (!active) return
+        voicePort.startListening(
+            onListeningChanged = { listening ->
+                if (active && listening) {
+                    publishState(
+                        phase = LiveScreenPhase.LISTENING,
+                        stageLabel = "聆听中…",
+                        captionText = "请说出你想让助手在当前屏幕做的事…",
+                    )
+                }
+            },
+            onPartial = { partial ->
+                if (active) {
+                    publishState(
+                        phase = LiveScreenPhase.LISTENING,
+                        stageLabel = "正在识别…",
+                        captionText = "「$partial」",
+                    )
+                }
+            },
+            onFinal = { finalText ->
+                if (active) {
+                    submitPrompt(finalText, captureScreen = true)
+                }
+            },
+            onError = { msg ->
+                if (active && !waitingForTurnCompletion) {
+                    publishState(
+                        phase = LiveScreenPhase.IDLE,
+                        stageLabel = "点击「说话」继续",
+                        captionText = msg,
+                    )
+                }
+            },
+        )
     }
 
     private fun publishState(
@@ -510,17 +535,17 @@ internal class LiveVoiceScreenController(
         _state.value = next
 
         val dotColor = when (phase) {
-            LiveScreenPhase.LISTENING -> Color.parseColor("#EF4444")
-            LiveScreenPhase.CAPTURING, LiveScreenPhase.THINKING -> Color.parseColor("#3B82F6")
-            LiveScreenPhase.ACTING -> Color.parseColor("#10B981")
-            LiveScreenPhase.WAITING_APPROVAL -> Color.parseColor("#F59E0B")
-            LiveScreenPhase.SPEAKING -> Color.parseColor("#8B5CF6")
-            LiveScreenPhase.ERROR -> Color.parseColor("#EF4444")
-            LiveScreenPhase.IDLE -> Color.parseColor("#3B82F6")
+            LiveScreenPhase.LISTENING -> DOT_COLOR_RED
+            LiveScreenPhase.CAPTURING, LiveScreenPhase.THINKING -> DOT_COLOR_BLUE
+            LiveScreenPhase.ACTING -> DOT_COLOR_GREEN
+            LiveScreenPhase.WAITING_APPROVAL -> DOT_COLOR_AMBER
+            LiveScreenPhase.SPEAKING -> DOT_COLOR_PURPLE
+            LiveScreenPhase.ERROR -> DOT_COLOR_RED
+            LiveScreenPhase.IDLE -> DOT_COLOR_BLUE
         }
 
-        if (active && agent.showCaptionOverlay.value) {
-            PocketRunAccessibilityService.current()?.updateCaptionOverlay(
+        if (active && overlayPort.showCaptionOverlay.value) {
+            overlayPort.updateCaption(
                 CaptionOverlayState(
                     visible = true,
                     stageLabel = stageLabel,
@@ -535,19 +560,26 @@ internal class LiveVoiceScreenController(
             )
         }
         if (active) {
-            AgentForegroundService.startLiveScreen(
-                context = context,
+            foregroundPort.startLiveScreen(
                 title = "PocketRun · $stageLabel",
                 body = captionText.ifBlank { "实时看屏运行中 · 点停止可随时退出" },
-                withMicrophone = phase == LiveScreenPhase.LISTENING && hasRecordAudioPermission(),
+                withMicrophone = phase == LiveScreenPhase.LISTENING && voicePort.hasMicPermission(),
             )
         }
     }
 
-    private fun hasRecordAudioPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private data class CapturedContext(
+        val foregroundPackage: String,
+        val screenshot: ChatImageAttachment?,
+        val liveObservation: String,
+    )
 
     companion object {
-        private const val LIVE_SPEAK_ITEM_ID = "__live_screen_reply__"
+        internal const val LIVE_SPEAK_ITEM_ID = "__live_screen_reply__"
+        private const val DOT_COLOR_RED = 0xFFEF4444.toInt()
+        private const val DOT_COLOR_BLUE = 0xFF3B82F6.toInt()
+        private const val DOT_COLOR_GREEN = 0xFF10B981.toInt()
+        private const val DOT_COLOR_AMBER = 0xFFF59E0B.toInt()
+        private const val DOT_COLOR_PURPLE = 0xFF8B5CF6.toInt()
     }
 }

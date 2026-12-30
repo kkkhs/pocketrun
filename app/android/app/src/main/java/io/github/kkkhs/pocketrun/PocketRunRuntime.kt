@@ -1,6 +1,7 @@
 package io.github.kkkhs.pocketrun
 
 import android.content.Context
+import io.github.kkkhs.pocketrun.engine.control.AppControlMode
 import java.io.Closeable
 
 /** Process-scoped pure-Kotlin runtime graph owning dual-engine display control, Agent engine, and Live Screen. */

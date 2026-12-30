@@ -12,6 +12,7 @@ import io.github.kkkhs.pocketrun.LinuxSession
 import io.github.kkkhs.pocketrun.RootfsInstaller
 import io.github.kkkhs.pocketrun.WorkspaceSession
 import io.github.kkkhs.pocketrun.AtomicSamplePublisher
+import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -32,6 +33,10 @@ internal data class AndroidHostReadiness(
     val displayReady: Boolean,
     val displayEpoch: Long?,
     val displayId: Int?,
+    val activeEngine: DisplayEngineKind = DisplayEngineKind.NONE,
+    val virtualDisplayReady: Boolean = false,
+    val virtualDisplayId: Int? = null,
+    val accessibilityReady: Boolean = false,
 )
 
 /** Actual Android/Linux adapters. No result is synthesized when a source capability is absent. */
@@ -104,11 +109,42 @@ internal class AndroidTaskCapabilities(
 
     fun readiness(): AndroidHostReadiness {
         val linux = synchronized(lock) { linuxTarget }
+        val source = if (closeCoordinator.closing) null else TaskHostDisplayPortRegistry.current()
+        if (source is DeviceControlRouter) {
+            val control = runCatching { source.readinessSnapshot() }.getOrNull()
+            if (control != null) {
+                val active = control.activeTarget
+                val displayReady = active.packageUid == packageUid && active.isActiveTarget()
+                return AndroidHostReadiness(
+                    packageUid = packageUid,
+                    linuxReady = linux?.verifiedLinuxSession == true,
+                    rootfsGeneration = linux?.rootfsGeneration,
+                    displayReady = displayReady,
+                    displayEpoch = active.displayEpoch.takeIf { displayReady },
+                    displayId = active.displayId.takeIf { displayReady },
+                    activeEngine = if (displayReady) control.activeEngine else DisplayEngineKind.NONE,
+                    virtualDisplayReady = control.virtualDisplayReady,
+                    virtualDisplayId = control.virtualDisplayId,
+                    accessibilityReady = control.accessibilityReady,
+                )
+            }
+        }
         val display = currentDisplayTarget()
-        return AndroidHostReadiness(packageUid, linux?.verifiedLinuxSession == true,
-            linux?.rootfsGeneration, display.backendReady,
-            display.displayEpoch.takeIf { display.backendReady },
-            display.displayId.takeIf { display.backendReady })
+        val ready = display.isActiveTarget()
+        val activeEngine = if (ready) display.engineKind else DisplayEngineKind.NONE
+        val vdReady = activeEngine == DisplayEngineKind.VIRTUAL_DISPLAY
+        return AndroidHostReadiness(
+            packageUid = packageUid,
+            linuxReady = linux?.verifiedLinuxSession == true,
+            rootfsGeneration = linux?.rootfsGeneration,
+            displayReady = ready,
+            displayEpoch = display.displayEpoch.takeIf { ready },
+            displayId = display.displayId.takeIf { ready },
+            activeEngine = activeEngine,
+            virtualDisplayReady = vdReady,
+            virtualDisplayId = display.displayId.takeIf { vdReady && it > 0 },
+            accessibilityReady = activeEngine == DisplayEngineKind.ACCESSIBILITY,
+        )
     }
 
     override fun currentDeviceInfoTarget() =
@@ -121,12 +157,11 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun currentDisplayTarget(): DisplayTarget {
-        val unavailable = DisplayTarget(0L, -1, packageUid, backendReady = false)
+        val unavailable = DisplayTarget(0L, -1, packageUid, backendReady = false, engineKind = DisplayEngineKind.NONE)
         if (closeCoordinator.closing) return unavailable
         val source = TaskHostDisplayPortRegistry.current() ?: return unavailable
         return try {
-            source.snapshot().takeIf { it.packageUid == packageUid && it.backendReady &&
-                it.displayEpoch > 0 && it.displayId > 0 } ?: unavailable
+            source.snapshot().takeIf { it.packageUid == packageUid && it.isActiveTarget() } ?: unavailable
         } catch (_: Exception) {
             unavailable
         }

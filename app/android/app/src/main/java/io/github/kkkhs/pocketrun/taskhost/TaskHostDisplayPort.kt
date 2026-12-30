@@ -43,9 +43,9 @@ internal object TaskHostDisplayPortRegistry {
         }
         return Closeable {
             val oldTarget = (runCatching { value.snapshot() }.getOrNull()
-                ?.takeIf { it.backendReady && it.displayId > 0 && it.displayEpoch > 0 }
+                ?.takeIf { it.isActiveTarget() }
                 ?: value.lastKnownTarget())
-                ?.takeIf { it.backendReady && it.displayId > 0 && it.displayEpoch > 0 }
+                ?.takeIf { it.isActiveTarget() }
             val removed = synchronized(lock) {
                 if (port === value) { port = null; true } else false
             }
