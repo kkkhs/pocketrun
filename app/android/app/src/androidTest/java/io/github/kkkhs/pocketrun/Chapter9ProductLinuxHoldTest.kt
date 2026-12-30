@@ -437,7 +437,7 @@ class Chapter9ProductLinuxHoldTest {
 
 /** Matching JNI exports exist only in a native Debug build, never in a release APK. */
 internal object Chapter9HoldTestNative {
-    init { System.loadLibrary("pocketrun_pty") }
+    init { System.loadLibrary("pocketrun_fs") }
     external fun nativePidfdOpen(pid: Int): Int
     external fun nativePidfdSendSignal(fd: Int, signal: Int): Boolean
     external fun nativePidfdClose(fd: Int)

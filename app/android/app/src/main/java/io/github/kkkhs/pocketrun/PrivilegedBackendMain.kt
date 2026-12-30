@@ -28,6 +28,8 @@ object PrivilegedBackendMain {
         if (Process.myUid() != Process.SHELL_UID) return
 
         Log.i(TAG, "Starting shell backend Binder exchange")
+        // Standalone UID 2000 app_process has no ActivityThread; prepare main Looper explicitly.
+        @Suppress("DEPRECATION")
         Looper.prepareMainLooper()
         val handler = Handler(Looper.getMainLooper())
         val backend = BackendBinder(options.appUid, options.packageName, handler)

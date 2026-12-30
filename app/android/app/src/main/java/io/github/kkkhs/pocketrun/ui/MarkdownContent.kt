@@ -291,7 +291,7 @@ private fun inlineMarkdown(text: String, colors: PocketRunColors): AnnotatedStri
 
 /**
  * Native 60/120fps paced streaming Markdown view.
- * Smoothly reveals incoming StateFlow tokens frame-by-frame (surrogate-pair safe) with zero JS bridge lag.
+ * Smoothly reveals incoming StateFlow tokens frame-by-frame (surrogate-pair safe) with frame-paced Compose animation.
  */
 @Composable
 fun StreamingMarkdownView(

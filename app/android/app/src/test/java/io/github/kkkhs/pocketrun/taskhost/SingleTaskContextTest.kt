@@ -129,7 +129,7 @@ class SingleTaskContextTest {
         now += TimeUnit.SECONDS.toNanos(119)
         val pending = task.submit(id, csv)
         now += TimeUnit.MILLISECONDS.toNanos(1050)
-        // Same shared host entry as the TurboModule; deliberately no task.state() before approval.
+        // Same shared host entry as the app UI; deliberately no task.state() before approval.
         assertFalse(host.onAppUiDecision(pending.steps.single().status.requestNonce!!, AppUiDecision.APPROVE))
         assertEquals(0, source.starts)
         assertEquals(ContextPhase.BUDGET_EXHAUSTED, task.state().phase)

@@ -5,7 +5,6 @@ apply plugin: "org.jetbrains.kotlin.plugin.compose"
 def enableProguardInReleaseBuilds = true
 def requestedAbis = (
     project.findProperty("pocketrunAbis")
-        ?: project.findProperty("reactNativeArchitectures")
         ?: "arm64-v8a"
 ).toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
 
@@ -92,7 +91,7 @@ android {
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // External death protocols are exercised by their host driver, not default discovery.
-        testInstrumentationRunnerArguments notClass: "io.github.kkkhs.pocketrun.Chapter6HostDeathTest,io.github.kkkhs.pocketrun.Chapter7HostDeathTest,io.github.kkkhs.pocketrun.Chapter8HostDeathTest"
+        testInstrumentationRunnerArguments notClass: "io.github.kkkhs.pocketrun.Chapter6HostDeathTest,io.github.kkkhs.pocketrun.Chapter7HostDeathTest"
 
         if (!requestedAbis.isEmpty()) {
             ndk {

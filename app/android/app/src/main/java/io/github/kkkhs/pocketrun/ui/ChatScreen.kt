@@ -1375,10 +1375,14 @@ internal fun ChatScreen(
                         }
 
                         // Phone Twin live capability toggle (dedicated to Wireless ADB Virtual Display)
-                        val virtualDisplayId = readiness.displayId?.takeIf {
-                            it > 0 && it != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+                        val activeVdId = if (displayReady) {
+                            readiness.displayId?.takeIf {
+                                it > 0 && it != PocketRunAccessibilityService.ACCESSIBILITY_DISPLAY_ID
+                            }
+                        } else {
+                            null
                         }
-                        val virtualDisplayReady = displayReady && virtualDisplayId != null
+                        val virtualDisplayReady = activeVdId != null
                         if (virtualDisplayReady || developerMode) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1388,8 +1392,8 @@ internal fun ChatScreen(
                                     .background(if (virtualDisplayReady) colors.accentSoft else colors.surfaceAlt)
                                     .clickable {
                                         dismissKeyboard()
-                                        if (virtualDisplayReady && virtualDisplayId != null) {
-                                            onOpenVirtualDisplay(virtualDisplayId)
+                                        if (activeVdId != null) {
+                                            onOpenVirtualDisplay(activeVdId)
                                         } else {
                                             onOpenWireless()
                                         }

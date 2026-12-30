@@ -8,7 +8,6 @@
 
 # JNI entrypoints
 -keep class io.github.kkkhs.pocketrun.AtomicSamplePublisher { *; }
--keep class io.github.kkkhs.pocketrun.PtyNative { *; }
 -keep class moe.shizuku.manager.adb.AdbPairingClient { *; }
 
 # Conscrypt TLS & BouncyCastle X.509 cert signing for wireless ADB

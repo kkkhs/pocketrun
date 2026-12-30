@@ -451,7 +451,9 @@ internal class CaptionOverlayWindow(private val serviceContext: Context) {
             inputField?.requestFocus()
             mainHandler.postDelayed({
                 val imm = serviceContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                inputField?.let { imm?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT) }
+                @Suppress("DEPRECATION")
+                val showFlags = InputMethodManager.SHOW_IMPLICIT
+                inputField?.let { imm?.showSoftInput(it, showFlags) }
             }, 80)
         } else {
             val imm = serviceContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager

@@ -123,10 +123,9 @@ internal fun WirelessSetupSheet(
         if (!backend.running) {
             val adbStatus = runtime.adb.getStatusSnapshot()
             if (!adbStatus.connected) {
-                val manualPort = connectPort.trim().toIntOrNull()
-                val hasManual = manualPort != null && manualPort in 1..65535
+                val validManualPort = connectPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
                 var latest = runtime.adb.getDiscoveryStatus()
-                if (!hasManual && latest.connectPort <= 0) {
+                if (validManualPort == null && latest.connectPort <= 0) {
                     repeat(4) {
                         if (latest.connectPort <= 0) {
                             delay(400)
@@ -142,9 +141,9 @@ internal fun WirelessSetupSheet(
 
                 for (round in 0 until maxAttempts) {
                     try {
-                        if (hasManual && manualPort != null) {
+                        if (validManualPort != null) {
                             progress = if (round == 0) "正在连接本机权限…" else "等待系统生效，正在自动重连…"
-                            runtime.adb.connect(manualPort)
+                            runtime.adb.connect(validManualPort)
                             connected = true
                             break
                         } else {
@@ -160,7 +159,7 @@ internal fun WirelessSetupSheet(
                     } catch (e: Throwable) {
                         lastErr = e
                         val code = (e as? AdbOperationException)?.code
-                        if (!hasManual && code == "E_ADB_NO_CONNECT_SERVICE") {
+                        if (validManualPort == null && code == "E_ADB_NO_CONNECT_SERVICE") {
                             awaitingConnectPort = true
                             progress = null
                             error = null
@@ -175,7 +174,7 @@ internal fun WirelessSetupSheet(
                 }
 
                 if (!connected) {
-                    if (afterPair && !hasManual) {
+                    if (afterPair && validManualPort == null) {
                         awaitingConnectPort = true
                         progress = null
                         error = null
@@ -1687,7 +1686,7 @@ internal fun DiagnosticsSheet(
             ) {
                 Column {
                     Text("纯原生内核诊断", color = colors.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Jetpack Compose · 零 React Native / Hermes", color = colors.muted, fontSize = 12.5.sp)
+                    Text("纯原生 Android · Jetpack Compose", color = colors.muted, fontSize = 12.5.sp)
                 }
                 CircleCloseButton(colors = colors, onClick = onDismiss)
             }

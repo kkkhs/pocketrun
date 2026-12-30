@@ -60,7 +60,7 @@ class Chapter13WorkspaceTest {
     }
 
     @Test fun readsRejectSymlinksAndNonRegularFilesInsteadOfCallingThemAbsent() = withWorkspace { session, directory ->
-        val outside = directory.parentFile.resolve("outside.txt").apply { writeText("private outside data\n") }
+        val outside = checkNotNull(directory.parentFile).resolve("outside.txt").apply { writeText("private outside data\n") }
         val result = directory.resolve("result.txt")
         Files.createSymbolicLink(result.toPath(), outside.toPath())
         assertThrows(IllegalArgumentException::class.java) { session.readDemoResultBytes() }

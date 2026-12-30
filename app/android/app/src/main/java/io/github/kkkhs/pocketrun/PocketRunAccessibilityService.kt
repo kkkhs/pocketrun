@@ -151,7 +151,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
             .getOrNull()
             ?.let { root ->
                 val pkg = root.packageName?.toString().orEmpty()
-                runCatching { root.recycle() }
+                root.safeRecycle()
                 pkg
             }
             .orEmpty()
@@ -267,7 +267,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
                 try {
                     walk(child, myIdx, depth + 1)
                 } finally {
-                    runCatching { child.recycle() }
+                    child.safeRecycle()
                 }
             }
         }
@@ -275,7 +275,7 @@ class PocketRunAccessibilityService : AccessibilityService() {
         try {
             walk(root, -1, 0)
         } finally {
-            runCatching { root.recycle() }
+            root.safeRecycle()
         }
         return UiTreeCodec.Tree(displayId, UiTreeCodec.Status.Available, truncated, nodes)
     }
@@ -333,8 +333,8 @@ class PocketRunAccessibilityService : AccessibilityService() {
             cm?.setPrimaryClip(ClipData.newPlainText("PocketRun", text))
             return target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         } finally {
-            if (target != null && target !== root) runCatching { target.recycle() }
-            runCatching { root.recycle() }
+            if (target != null && target !== root) target.safeRecycle()
+            root.safeRecycle()
         }
     }
 
@@ -351,8 +351,8 @@ class PocketRunAccessibilityService : AccessibilityService() {
                         focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
                         focused?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
                     } finally {
-                        if (focused != null && focused !== root) runCatching { focused.recycle() }
-                        runCatching { root.recycle() }
+                        if (focused != null && focused !== root) focused.safeRecycle()
+                        root.safeRecycle()
                     }
                 } else {
                     false
@@ -373,8 +373,8 @@ class PocketRunAccessibilityService : AccessibilityService() {
                     }
                     focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 } finally {
-                    if (focused != null && focused !== root) runCatching { focused.recycle() }
-                    runCatching { root.recycle() }
+                    if (focused != null && focused !== root) focused.safeRecycle()
+                    root.safeRecycle()
                 }
             }
             else -> false
@@ -475,10 +475,10 @@ class PocketRunAccessibilityService : AccessibilityService() {
             val root = runCatching { win.root }.getOrNull() ?: continue
             val pkg = root.packageName?.toString().orEmpty()
             if (skipSelfIfOtherExists && pkg == packageName) {
-                if (selfFallback == null) selfFallback = root else runCatching { root.recycle() }
+                if (selfFallback == null) selfFallback = root else root.safeRecycle()
                 continue
             }
-            selfFallback?.let { runCatching { it.recycle() } }
+            selfFallback?.safeRecycle()
             return root
         }
         if (selfFallback != null) return selfFallback
@@ -493,17 +493,24 @@ class PocketRunAccessibilityService : AccessibilityService() {
             val cur = queue.removeFirst()
             visited++
             if (cur.isEditable && cur.isVisibleToUser && cur.isEnabled) {
-                queue.forEach { if (it !== root) runCatching { it.recycle() } }
+                queue.forEach { if (it !== root) it.safeRecycle() }
                 return cur
             }
             val count = cur.childCount
             for (i in 0 until count) {
                 cur.getChild(i)?.let { queue.addLast(it) }
             }
-            if (cur !== root) runCatching { cur.recycle() }
+            if (cur !== root) cur.safeRecycle()
         }
-        queue.forEach { if (it !== root) runCatching { it.recycle() } }
+        queue.forEach { if (it !== root) it.safeRecycle() }
         return null
+    }
+
+    private fun AccessibilityNodeInfo.safeRecycle() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            runCatching { recycle() }
+        }
     }
 
     companion object {
