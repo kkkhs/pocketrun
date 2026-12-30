@@ -140,7 +140,9 @@ class BuildSecurityConfigTest {
             File("app/build.gradle"),
             File("build.gradle"),
         )
-        val file = candidates.firstOrNull { it.isFile && it.readText().contains("namespace \"io.github.kkkhs.pocketrun\"") }
+        val file = candidates.firstOrNull {
+            it.isFile && Regex("""namespace\s*=?\s*["']io\.github\.kkkhs\.pocketrun["']""").containsMatchIn(it.readText())
+        }
         assertNotNull("app/android/app/build.gradle was not found", file)
         return file!!.readText()
     }
