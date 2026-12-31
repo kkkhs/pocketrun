@@ -62,6 +62,7 @@
     "execa": {
       "cross-spawn": "7.1.2"
     },
+    "js-yaml": "4.3.3",
     "renderkid": {
       "css-select": "7.0.0"
     },
@@ -69,8 +70,12 @@
       "uuid": "11.1.1",
       "websocket-driver": "0.8.3"
     },
+    "webpack-bundle-analyzer": {
+      "ws": "7.5.16"
+    },
     "webpack-dev-server": {
-      "http-proxy-middleware": "2.0.12"
+      "http-proxy-middleware": "2.0.12",
+      "ws": "8.23.4"
     }
   },
   "engines": {

@@ -5,10 +5,10 @@ on:
     branches: [main]
     # Note: GitHub Actions evaluates `paths` only for branch pushes; tag pushes always match.
     tags: ['chapter-*', 'v*']
-    paths: ['app/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', '.github/workflows/android-emulator.yml', 'scripts/run-emulator-tests.sh']
   pull_request:
     types: [labeled, synchronize]
-    paths: ['app/**', '.github/workflows/android-emulator.yml']
+    paths: ['app/**', '.github/workflows/android-emulator.yml', 'scripts/run-emulator-tests.sh']
   schedule:
     - cron: '0 3 * * 1'
   workflow_dispatch:
@@ -63,28 +63,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: app/android
-          script: |
-            set +e
-            CLASSES=(
-              io.github.kkkhs.pocketrun.Chapter6WorkspaceIntegrationTest
-              io.github.kkkhs.pocketrun.Chapter10ContextIntegrationTest
-              io.github.kkkhs.pocketrun.Chapter11CredentialStoreTest
-              io.github.kkkhs.pocketrun.Chapter11SdkRuntimeTest
-              io.github.kkkhs.pocketrun.Chapter12MemoryStoreTest
-              io.github.kkkhs.pocketrun.Chapter13TaskJournalTest
-              io.github.kkkhs.pocketrun.Chapter13WorkspaceIntegrationTest
-              io.github.kkkhs.pocketrun.ComposeEmulatorSmokeTest
-            )
-            TEST_CLASSES=$(IFS=,; echo "${CLASSES[*]}")
-            ./gradlew :app:connectedDebugAndroidTest \
-              -PpocketrunAbis=x86_64 \
-              -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASSES" \
-              --max-workers=2 --no-daemon --console=plain
-            TEST_EXIT=$?
-            mkdir -p app/build/outputs/emulator-screenshots
-            adb pull /sdcard/Android/data/io.github.kkkhs.pocketrun/cache/emulator-screenshots/. app/build/outputs/emulator-screenshots/ || true
-            ls -la app/build/outputs/emulator-screenshots/ || true
-            exit $TEST_EXIT
+          script: bash ../../scripts/run-emulator-tests.sh x86_64
       - name: Upload test reports and real-screen screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -128,18 +107,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           working-directory: app/android
-          script: |
-            CLASSES=(
-              io.github.kkkhs.pocketrun.Chapter7LinuxDemoTest
-              io.github.kkkhs.pocketrun.Chapter7LifecycleIntegrationTest
-              io.github.kkkhs.pocketrun.Chapter7RuntimeProbeTest
-              io.github.kkkhs.pocketrun.Chapter9TaskHostIntegrationTest
-            )
-            TEST_CLASSES=$(IFS=,; echo "${CLASSES[*]}")
-            ./gradlew :app:connectedDebugAndroidTest \
-              -PpocketrunAbis=arm64-v8a \
-              -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASSES" \
-              --max-workers=2 --no-daemon --console=plain
+          script: bash ../../scripts/run-emulator-tests.sh arm64-v8a
       - name: Upload ARM64 PRoot test reports
         if: always()
         uses: actions/upload-artifact@v4

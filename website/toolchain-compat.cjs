@@ -30,6 +30,9 @@ function readPkgVersion(parentRequire, pkgName) {
   const sockRequire = createRequire(require.resolve('sockjs/package.json'));
   const fayeRequire = createRequire(sockRequire.resolve('faye-websocket/package.json'));
   const execaRequire = createRequire(coreRequire.resolve('execa/package.json'));
+  const utilsRequire = createRequire(coreRequire.resolve('@docusaurus/utils'));
+  const docsPluginRequire = createRequire(require.resolve('@docusaurus/plugin-content-docs'));
+  const bundleAnalyzerRequire = createRequire(coreRequire.resolve('webpack-bundle-analyzer'));
   const wdsRequire = createRequire(coreRequire.resolve('webpack-dev-server/package.json'));
   const htmlWebpackRequire = createRequire(coreRequire.resolve('html-webpack-plugin/package.json'));
   const prettyErrorRequire = createRequire(htmlWebpackRequire.resolve('pretty-error/package.json'));
@@ -161,6 +164,29 @@ function readPkgVersion(parentRequire, pkgName) {
     );
     assert.match(optimizedSvg.data, /fill:red/);
 
+    // js-yaml@4.3.3 via @docusaurus/utils and @docusaurus/plugin-content-docs
+    assert.equal(readPkgVersion(utilsRequire, 'js-yaml'), '4.3.3');
+    assert.equal(readPkgVersion(docsPluginRequire, 'js-yaml'), '4.3.3');
+    const jsYaml = utilsRequire('js-yaml');
+    const parsedYaml = jsYaml.load('title: PocketRun\nitems:\n  - a\n  - b\n');
+    assert.deepEqual(parsedYaml, {title: 'PocketRun', items: ['a', 'b']});
+    assert.match(jsYaml.dump(parsedYaml), /title: PocketRun/);
+
+    // ws@7.5.16 via webpack-bundle-analyzer and ws@8.23.4 via webpack-dev-server
+    assert.equal(readPkgVersion(bundleAnalyzerRequire, 'ws'), '7.5.16');
+    const Ws7 = bundleAnalyzerRequire('ws');
+    assert.equal(typeof Ws7, 'function');
+    const ws7Server = new Ws7.Server({noServer: true});
+    assert.equal(typeof ws7Server.handleUpgrade, 'function');
+    ws7Server.close();
+
+    assert.equal(readPkgVersion(wdsRequire, 'ws'), '8.23.4');
+    const Ws8 = wdsRequire('ws');
+    assert.equal(typeof Ws8, 'function');
+    const ws8Server = new Ws8.WebSocketServer({noServer: true});
+    assert.equal(typeof ws8Server.handleUpgrade, 'function');
+    ws8Server.close();
+
     // Unused transitive blog-feed dependency (@docusaurus/theme-classic -> plugin-content-blog -> cheerio)
     assert.equal(readPkgVersion(cheerioRequire, 'parse5'), '8.1.1');
     assert.equal(readPkgVersion(cheerioRequire, 'domutils'), '4.1.2');
@@ -168,7 +194,7 @@ function readPkgVersion(parentRequire, pkgName) {
     console.log(
       'Toolchain compatibility passed: pooled SSG API, copy cache, CSS worker options, ' +
       'SockJS UUID v4 / websocket-driver 0.8.3, cross-spawn 7.1.2, http-proxy-middleware 2.0.12, ' +
-      'pretty-error/renderkid + svgo with domutils 4.1.2, parse5 8.1.1.',
+      'js-yaml 4.3.3, ws 7.5.16 / 8.23.4, pretty-error/renderkid + svgo with domutils 4.1.2, parse5 8.1.1.',
     );
   } finally {
     fs.rmSync(temp, {recursive: true, force: true});
