@@ -1,124 +1,183 @@
-apply plugin: "com.android.application"
-apply plugin: "org.jetbrains.kotlin.android"
-apply plugin: "com.facebook.react"
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-/**
- * This is the configuration block to customize your React Native Android app.
- * By default you don't need to apply any configuration, just uncomment the lines you need.
- */
-react {
-    // Cloud-device debug builds are standalone: do not depend on a development Metro server.
-    debuggableVariants = []
-    /* Folders */
-    //   The root of your project, i.e. where "package.json" lives. Default is '../..'
-    // root = file("../../")
-    //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
-    // reactNativeDir = file("../../node_modules/react-native")
-    //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
-    // codegenDir = file("../../node_modules/@react-native/codegen")
-    //   The cli.js file which is the React Native CLI entrypoint. Default is ../../node_modules/react-native/cli.js
-    // cliFile = file("../../node_modules/react-native/cli.js")
-
-    /* Variants */
-    //   The list of variants to that are debuggable. For those we're going to
-    //   skip the bundling of the JS bundle and the assets. Default is "debug", "debugOptimized".
-    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
-    // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
-
-    /* Bundling */
-    //   A list containing the node command and its flags. Default is just 'node'.
-    // nodeExecutableAndArgs = ["node"]
-    //
-    //   The command to run when bundling. By default is 'bundle'
-    // bundleCommand = "ram-bundle"
-    //
-    //   The path to the CLI configuration file. Default is empty.
-    // bundleConfig = file(../rn-cli.config.js)
-    //
-    //   The name of the generated asset file containing your JS bundle
-    // bundleAssetName = "MyApplication.android.bundle"
-    //
-    //   The entry file for bundle generation. Default is 'index.android.js' or 'index.js'
-    // entryFile = file("../js/MyApplication.android.js")
-    //
-    //   A list of extra flags to pass to the 'bundle' commands.
-    //   See https://github.com/react-native-community/cli/blob/main/docs/commands.md#bundle
-    // extraPackagerArgs = []
-
-    /* Hermes Commands */
-    //   The hermes compiler command to run. By default it is 'hermesc'
-    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
-    //
-    //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
-    // hermesFlags = ["-O", "-output-source-map"]
-
-    /* Autolinking */
-    autolinkLibrariesWithApp()
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
-/**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
- */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
+def requestedAbis = (
+    project.findProperty("pocketrunAbis")
+        ?: "arm64-v8a"
+).toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
 
-/**
- * The preferred build flavor of JavaScriptCore (JSC)
- *
- * For example, to use the international variant, you can use:
- * `def jscFlavor = io.github.react-native-community:jsc-android-intl:2026004.+`
- *
- * The international variant includes ICU i18n library and necessary data
- * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
- * give correct results when using with locales other than en-US. Note that
- * this variant is about 6MiB larger per architecture than default.
- */
-def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+def localProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def resolveDebugModelOpt = { String gradleKey, String propKey, String fallback = "" ->
+    def cli = project.findProperty(gradleKey)?.toString()
+    if (cli != null && !cli.trim().isEmpty()) return cli.trim()
+    def fromFile = localProps.getProperty(propKey)
+    return fromFile != null ? fromFile.trim() : fallback
+}
+def escapeJava = { String v ->
+    "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "") + "\""
+}
+def resolveReleaseSigningOpt = { String envKey, String propKey ->
+    def fromEnv = System.getenv(envKey)
+    if (fromEnv != null && !fromEnv.trim().isEmpty()) return fromEnv.trim()
+    def fromFile = localProps.getProperty(propKey)
+    return (fromFile != null && !fromFile.trim().isEmpty()) ? fromFile.trim() : null
+}
+def resolveReleaseStoreFile = { String rawPath ->
+    if (rawPath == null) return null
+    def direct = new File(rawPath)
+    if (direct.isAbsolute()) return direct
+    def fromRoot = rootProject.file(rawPath)
+    if (fromRoot.isFile() && fromRoot.canRead()) return fromRoot
+    return project.file(rawPath)
+}
+
+def releaseStoreFilePath = resolveReleaseSigningOpt("POCKETRUN_RELEASE_STORE_FILE", "pocketrun.releaseStoreFile")
+def releaseStorePassword = resolveReleaseSigningOpt("POCKETRUN_RELEASE_STORE_PASSWORD", "pocketrun.releaseStorePassword")
+def releaseKeyAlias = resolveReleaseSigningOpt("POCKETRUN_RELEASE_KEY_ALIAS", "pocketrun.releaseKeyAlias")
+def releaseKeyPassword = resolveReleaseSigningOpt("POCKETRUN_RELEASE_KEY_PASSWORD", "pocketrun.releaseKeyPassword")
+def releaseStoreFileObj = resolveReleaseStoreFile(releaseStoreFilePath)
+def hasValidReleaseSigning = (
+    releaseStoreFileObj != null &&
+    releaseStoreFileObj.isFile() &&
+    releaseStoreFileObj.canRead() &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+)
+def requireReleaseSigning = project.findProperty("pocketrunRequireReleaseSigning")?.toString()?.trim()?.equalsIgnoreCase("true") ?: false
 
 android {
-    buildFeatures { aidl true }
+    buildFeatures {
+        aidl = true
+        compose = true
+        buildConfig = true
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += ["**/libproot*.so", "**/libalpine_*.so"]
         }
+        resources {
+            excludes += [
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES",
+                "META-INF/native-image/**",
+            ]
+        }
     }
     externalNativeBuild {
-        cmake { path file("src/main/jni/CMakeLists.txt") }
+        cmake {
+            path = file("src/main/jni/CMakeLists.txt")
+            version = libs.versions.cmake.get()
+        }
     }
-    ndkVersion rootProject.ext.ndkVersion
-    buildToolsVersion rootProject.ext.buildToolsVersion
-    compileSdk rootProject.ext.compileSdkVersion
+    ndkVersion = libs.versions.ndk.get()
+    buildToolsVersion = libs.versions.buildTools.get()
+    compileSdk = libs.versions.compileSdk.get().toInteger()
 
-    namespace "io.github.kkkhs.pocketrun"
+    namespace = "io.github.kkkhs.pocketrun"
     defaultConfig {
-        applicationId "io.github.kkkhs.pocketrun"
-        minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        applicationId = "io.github.kkkhs.pocketrun"
+        minSdk = libs.versions.minSdk.get().toInteger()
+        targetSdk = libs.versions.targetSdk.get().toInteger()
+        versionCode = 1
+        versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // External death protocols are exercised by their host driver, not default discovery.
-        testInstrumentationRunnerArguments notClass: "io.github.kkkhs.pocketrun.Chapter6HostDeathTest,io.github.kkkhs.pocketrun.Chapter7HostDeathTest,io.github.kkkhs.pocketrun.Chapter8HostDeathTest"
+        testInstrumentationRunnerArguments["notClass"] = "io.github.kkkhs.pocketrun.Chapter6HostDeathTest,io.github.kkkhs.pocketrun.Chapter7HostDeathTest"
+
+        if (!requestedAbis.isEmpty()) {
+            ndk {
+                abiFilters.addAll(requestedAbis)
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            returnDefaultValues = false
+            all {
+                jvmArgs("-Xmx2048m", "-XX:+EnableDynamicAgentLoading")
+                systemProperty("robolectric.logging.enabled", "false")
+                ["http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort", "http.nonProxyHosts"].each { key ->
+                    def proxyVal = System.getProperty(key)
+                    if (proxyVal != null && !proxyVal.isEmpty()) {
+                        systemProperty(key, proxyVal)
+                    }
+                }
+            }
+        }
     }
     signingConfigs {
         debug {
-            storeFile file('debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
+            storeFile = file('debug.keystore')
+            storePassword = 'android'
+            keyAlias = 'androiddebugkey'
+            keyPassword = 'android'
+        }
+        if (hasValidReleaseSigning) {
+            release {
+                storeFile = releaseStoreFileObj
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.debug
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
+            // Optional build-time default model for internal debug builds (read from gitignored
+            // local.properties or -P flags; never injected into release builds).
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_ENDPOINT", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelEndpoint", "pocketrun.defaultModelEndpoint"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_NAME", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelName", "pocketrun.defaultModelName"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_API_KEY", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelApiKey", "pocketrun.defaultModelApiKey"))
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_PROTOCOL", escapeJava(resolveDebugModelOpt("pocketrunDefaultModelProtocol", "pocketrun.defaultModelProtocol", "openai"))
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
-            minifyEnabled enableProguardInReleaseBuilds
+            // Release builds never fall back to debug keystore; without explicit release signing
+            // credentials, Gradle produces app-release-unsigned.apk.
+            signingConfig = hasValidReleaseSigning ? signingConfigs.release : null
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+            minifyEnabled = enableProguardInReleaseBuilds
+            shrinkResources = enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            // Production builds must never bundle default model credentials from local.properties or -P.
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_ENDPOINT", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_NAME", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_API_KEY", "\"\""
+            buildConfigField "String", "POCKETRUN_DEFAULT_MODEL_PROTOCOL", "\"\""
         }
+    }
+}
+
+if (requireReleaseSigning && !hasValidReleaseSigning) {
+    throw new GradleException(
+        "Release signing is required (-PpocketrunRequireReleaseSigning=true), but valid release signing credentials " +
+        "(POCKETRUN_RELEASE_STORE_FILE / POCKETRUN_RELEASE_STORE_PASSWORD / POCKETRUN_RELEASE_KEY_ALIAS / POCKETRUN_RELEASE_KEY_PASSWORD " +
+        "or local.properties pocketrun.releaseStoreFile / pocketrun.releaseStorePassword / pocketrun.releaseKeyAlias / pocketrun.releaseKeyPassword " +
+        "with a readable keystore file) are missing."
+    )
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -129,18 +188,37 @@ configurations.configureEach {
 }
 
 dependencies {
-    implementation("com.anthropic:anthropic-java:3.11.0")
-    implementation project(':adb')
-    testImplementation "junit:junit:4.13.2"
-    androidTestImplementation "androidx.test:runner:1.7.0"
-    androidTestImplementation "androidx.test.ext:junit:1.3.0"
-    androidTestImplementation "androidx.test.uiautomator:uiautomator:2.4.1"
-    // The version of react-native is set by the React Native Gradle Plugin
-    implementation("com.facebook.react:react-android")
+    implementation(libs.anthropic.java)
+    implementation(libs.okhttp)
+    implementation(project(':adb'))
 
-    if (hermesEnabled.toBoolean()) {
-        implementation("com.facebook.react:hermes-android")
-    } else {
-        implementation jscFlavor
-    }
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.coroutines.android)
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(platform(libs.androidx.compose.bom))
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(libs.androidx.test.core.ktx)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }

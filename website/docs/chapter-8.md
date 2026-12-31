@@ -10,6 +10,10 @@ import ptyTimeoutScreenshot from './assets/chapter-8-pty-timeout.png';
 import PtyRoundtrip from './assets/pty-roundtrip.svg';
 import figureStyles from '@site/src/css/tutorial-figures.module.css';
 
+:::note 历史快照与当前主干说明
+不可变源码快照 [`chapter-8`](https://github.com/kkkhs/pocketrun/releases/tag/chapter-8) 完整保留本章的交互式 PTY 学习实现（含 `pocketrun_pty.cpp`、`PtySession.kt`、`PtyPanel.tsx` 与全套测试），随时可 `git checkout chapter-8` 对照编译。自第 18 章转向纯原生对话产品并完成 [v2 架构重构](architecture-v2.md) 后，当前主干已统一使用受控 PRoot 命令执行（`linux.run_shell`），切除了未调用的死原生库 `libpocketrun_pty.so`（剥离后瘦身 **556 KB**），仅将 34 行 Debug 专用 `pidfd` 测试辅助 JNI 迁入 `pocketrun_fs.cpp`。
+:::
+
 上一章我们已经能用 `ProcessBuilder` 启动 PRoot 里的 BusyBox shell 了。你可能会想：既然 `Process` 对象有 `outputStream`（stdin）和 `inputStream`（stdout），那我直接启动一个 `/bin/busybox sh -l`，不停往 `outputStream` 写命令、不停从 `inputStream` 读输出，不就做成交互终端了吗？
 
 真试过你就会发现，**普通管道和真正的终端（TTY）完全是两个物种**：

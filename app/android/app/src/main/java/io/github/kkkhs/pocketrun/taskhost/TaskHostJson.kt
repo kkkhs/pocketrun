@@ -1,6 +1,6 @@
 package io.github.kkkhs.pocketrun.taskhost
 
-/** Strict flat JSON object parser for the small TurboModule boundary. */
+/** Strict flat JSON object parser for bounded tool-argument validation. */
 internal object TaskHostJson {
     private const val MAX_BYTES = 4096
 

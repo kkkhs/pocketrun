@@ -13,10 +13,10 @@ data class ContextBudget(
     val maxDurationMillis: Long = 120_000,
 ) {
     init {
-        require(maxSteps in 1..16)
-        require(maxContextBytes in 1024..131_072)
-        require(maxResultBytes in 256..32_768 && maxResultBytes <= maxContextBytes)
-        require(maxDurationMillis in 1..300_000)
+        require(maxSteps in 1..200)
+        require(maxContextBytes in 1024..1_048_576)
+        require(maxResultBytes in 256..65_536 && maxResultBytes <= maxContextBytes)
+        require(maxDurationMillis in 1..1_800_000)
     }
 }
 

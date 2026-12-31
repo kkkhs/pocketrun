@@ -6,10 +6,12 @@ import sys
 
 base = Path(sys.argv[1]).resolve()
 ndk = Path(sys.argv[2]).resolve()
-# Candidate2 uses the requested API34 compilation floor with NDK r27.1.
+# Candidate2 uses an API 24 compilation floor with NDK r27.1 (matching App minSdkVersion 24)
+# so libproot.so links cleanly on Android 7-16 without post-API-24 symbols like memset_explicit@LIBC_U.
 # This is not the App manifest targetSdk, which must remain 36.
-llvm = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin'
-cc = str(llvm / 'aarch64-linux-android34-clang')
+host_tag = 'darwin-x86_64' if sys.platform == 'darwin' else 'linux-x86_64'
+llvm = ndk / 'toolchains/llvm/prebuilt' / host_tag / 'bin'
+cc = str(llvm / 'aarch64-linux-android24-clang')
 ar = str(llvm / 'llvm-ar')
 source = base / 'patched/proot-5.1.107.102/src'
 talloc = base / 'extracted-attempt-2/talloc/talloc-2.5.0'

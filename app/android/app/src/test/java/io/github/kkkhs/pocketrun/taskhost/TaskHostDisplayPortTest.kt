@@ -1,63 +1,87 @@
 package io.github.kkkhs.pocketrun.taskhost
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
-import org.junit.Test
+import io.github.kkkhs.pocketrun.engine.control.AppControlMode
+import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
 import java.io.Closeable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
 
 class TaskHostDisplayPortTest {
     @Test
-    fun deathAndRegistrationRemovalPublishExactOldTargetOutsideRegistryOwnership() {
-        assertNull(TaskHostDisplayPortRegistry.current())
-        val port = RecordingPort()
-        val deaths = mutableListOf<DisplayTarget>()
-        TaskHostDisplayPortRegistry.addDeathListener(deaths::add).use {
-            TaskHostDisplayPortRegistry.install(port).use {
-                assertSame(port, TaskHostDisplayPortRegistry.current())
-                port.emitDeath()
-                assertEquals(listOf(port.target), deaths)
-            }
-            assertEquals(listOf(port.target, port.target), deaths)
-        }
-        assertEquals(1, port.closes)
-        assertNull(TaskHostDisplayPortRegistry.current())
+    fun deathAndRouterClosePublishExactOldTargetToFlowAndListener() = runTest {
+        val virtual = RecordingPort()
+        val a11y = InactivePort()
+        val router = DeviceControlRouter(virtual, a11y, MutableStateFlow(AppControlMode.AUTO), { 10469 })
+        val flowDeaths = mutableListOf<DisplayTarget>()
+        val listenerDeaths = mutableListOf<DisplayTarget>()
+        router.setDeathListener(listenerDeaths::add)
+        val collector = launch { router.deathEvents.collect { flowDeaths += it } }
+        testScheduler.runCurrent()
+
+        virtual.emitDeath()
+        testScheduler.runCurrent()
+        assertEquals(listOf(virtual.target), listenerDeaths)
+        assertEquals(listOf(virtual.target), flowDeaths)
+
+        router.close()
+        testScheduler.runCurrent()
+        assertEquals(listOf(virtual.target, virtual.target), listenerDeaths)
+        assertEquals(listOf(virtual.target, virtual.target), flowDeaths)
+        assertEquals(1, virtual.closes)
+        collector.cancel()
+        assertThrows(IllegalStateException::class.java) { router.snapshot() }
     }
 
     @Test
-    fun queuedBackendDeathBeforeUnregisterReplaysLastKnownTarget() {
-        val port = RecordingPort(snapshotFails = true)
+    fun queuedBackendDeathBeforeCloseReplaysLastKnownTarget() = runTest {
+        val virtual = RecordingPort(snapshotFails = true)
+        val router = DeviceControlRouter(virtual, InactivePort(), MutableStateFlow(AppControlMode.AUTO), { 10469 })
         val deaths = mutableListOf<DisplayTarget>()
-        TaskHostDisplayPortRegistry.addDeathListener(deaths::add).use {
-            TaskHostDisplayPortRegistry.install(port).close()
-        }
-        assertEquals(listOf(port.target), deaths)
-        // The queued controller callback may now be dropped by port.close without losing invalidation.
-        port.emitDeath()
-        assertEquals(listOf(port.target), deaths)
+        val collector = launch { router.deathEvents.collect { deaths += it } }
+        testScheduler.runCurrent()
+
+        router.close()
+        testScheduler.runCurrent()
+        assertEquals(listOf(virtual.target), deaths)
+        // A late callback from the closed child port is ignored without losing invalidation.
+        virtual.emitDeath()
+        testScheduler.runCurrent()
+        assertEquals(listOf(virtual.target), deaths)
+        collector.cancel()
     }
 
     @Test
-    fun unregisterStillPublishesOldTargetWhenPortCloseFails() {
-        val port = RecordingPort(failClose = true)
+    fun closeStillPublishesOldTargetWhenChildPortCloseFails() = runTest {
+        val virtual = RecordingPort(failClose = true)
+        val router = DeviceControlRouter(virtual, InactivePort(), MutableStateFlow(AppControlMode.AUTO), { 10469 })
         val deaths = mutableListOf<DisplayTarget>()
-        TaskHostDisplayPortRegistry.addDeathListener(deaths::add).use {
-            val installation = TaskHostDisplayPortRegistry.install(port)
-            try { installation.close() } catch (_: IllegalStateException) { /* expected */ }
+        val collector = launch { router.deathEvents.collect { deaths += it } }
+        testScheduler.runCurrent()
+
+        try {
+            router.close()
+        } catch (_: IllegalStateException) {
+            // expected
         }
-        assertEquals(listOf(port.target), deaths)
-        assertNull(TaskHostDisplayPortRegistry.current())
+        testScheduler.runCurrent()
+        assertEquals(listOf(virtual.target), deaths)
+        collector.cancel()
+        assertThrows(IllegalStateException::class.java) { router.snapshot() }
     }
 
     @Test
-    fun removedModuleListenerCannotReceiveOldOrFutureCallbacks() {
-        val port = RecordingPort()
+    fun detachedListenerCannotReceiveOldOrFutureCallbacks() {
+        val virtual = RecordingPort()
+        val router = DeviceControlRouter(virtual, InactivePort(), MutableStateFlow(AppControlMode.AUTO), { 10469 })
         var callbacks = 0
-        val listener = TaskHostDisplayPortRegistry.addDeathListener { callbacks++ }
-        val installation = TaskHostDisplayPortRegistry.install(port)
-        listener.close()
-        port.emitDeath()
-        installation.close()
+        router.setDeathListener { callbacks++ }
+        router.setDeathListener(null)
+        virtual.emitDeath()
+        router.close()
         assertEquals(0, callbacks)
     }
 
@@ -65,7 +89,7 @@ class TaskHostDisplayPortTest {
         private val failClose: Boolean = false,
         private val snapshotFails: Boolean = false,
     ) : TaskHostDisplayPort, Closeable {
-        val target = DisplayTarget(7L, 11, 10469, true)
+        val target = DisplayTarget(7L, 11, 10469, true, DisplayEngineKind.VIRTUAL_DISPLAY)
         private var listener: ((DisplayTarget) -> Unit)? = null
         var closes = 0
 
@@ -81,5 +105,16 @@ class TaskHostDisplayPortTest {
             closes++
             if (failClose) throw IllegalStateException("injected port close failure")
         }
+    }
+
+    private class InactivePort : TaskHostDisplayPort {
+        private val inactive = DisplayTarget(0L, -1, 10469, false, DisplayEngineKind.NONE)
+        override fun snapshot() = inactive
+        override fun lastKnownTarget(): DisplayTarget? = null
+        override fun observe(expected: DisplayTarget) = ToolResult(emptyMap())
+        override fun demoTap(expected: DisplayTarget, x: Int, y: Int) = ToolResult(emptyMap())
+        override fun demoText(expected: DisplayTarget, text: String) = ToolResult(emptyMap())
+        override fun invalidate(expected: DisplayTarget) = Unit
+        override fun setDeathListener(listener: ((DisplayTarget) -> Unit)?) = Unit
     }
 }

@@ -28,6 +28,8 @@ object PrivilegedBackendMain {
         if (Process.myUid() != Process.SHELL_UID) return
 
         Log.i(TAG, "Starting shell backend Binder exchange")
+        // Standalone UID 2000 app_process has no ActivityThread; prepare main Looper explicitly.
+        @Suppress("DEPRECATION")
         Looper.prepareMainLooper()
         val handler = Handler(Looper.getMainLooper())
         val backend = BackendBinder(options.appUid, options.packageName, handler)
@@ -38,7 +40,12 @@ object PrivilegedBackendMain {
             Log.e(TAG, "Binder exchange failed", error)
             return
         }
-        val clientDeath = IBinder.DeathRecipient { handler.post { Looper.getMainLooper().quitSafely() } }
+        val clientDeath = IBinder.DeathRecipient {
+            handler.post {
+                backend.close()
+                kotlin.system.exitProcess(0)
+            }
+        }
         runCatching { client.linkToDeath(clientDeath, 0) }.getOrElse {
             backend.close()
             return

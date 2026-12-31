@@ -1,14 +1,28 @@
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
 
-const ALLOWED = {
-  source: 1247710,
-  name: 'picomatch',
-  severity: 'high',
-  url: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf',
-  range: '<=4.0.7',
-  expires: '2026-12-18T00:00:00Z',
-};
+// Upstream html-minifier-terser has no patched release (>8.0.0) yet; Docusaurus
+// only invokes it during static compilation of repository-owned Markdown/HTML
+// with zero untrusted external input. Re-evaluate before expiration.
+const ALLOWED_ADVISORIES = [
+  {
+    source: 1255115,
+    name: 'html-minifier-terser',
+    severity: 'high',
+    url: 'https://github.com/advisories/GHSA-8hjf-fpv2-qp3w',
+    range: '<=8.0.0',
+    expires: '2027-02-28T00:00:00Z',
+  },
+  {
+    source: 1255145,
+    name: 'html-minifier-terser',
+    severity: 'high',
+    url: 'https://github.com/advisories/GHSA-fqqw-8w82-9whr',
+    range: '<=8.0.0',
+    expires: '2027-02-28T00:00:00Z',
+  },
+];
+const allowedBySource = new Map(ALLOWED_ADVISORIES.map(item => [item.source, item]));
 const severity = {info: 0, low: 1, moderate: 2, high: 3, critical: 4};
 
 function evaluate(report, now = Date.now()) {
@@ -20,43 +34,111 @@ function evaluate(report, now = Date.now()) {
     }
   }
   const counts = report.metadata?.vulnerabilities ?? {};
-  const allowed = advisories.get(ALLOWED.source);
-  const allowedMatches =
-    allowed?.name === ALLOWED.name &&
-    allowed?.severity === ALLOWED.severity &&
-    allowed?.url === ALLOWED.url &&
-    allowed?.range === ALLOWED.range;
+
   const blocking = [...advisories.values()].filter(
     advisory =>
       severity[advisory.severity] >= severity.high &&
-      advisory.source !== ALLOWED.source,
+      !allowedBySource.has(advisory.source),
   );
-  const unaccountedSeverity =
-    (counts.critical ?? 0) > 0 || ((counts.high ?? 0) > 0 && !allowed);
   if (blocking.length) {
     throw new Error(
       `Blocked advisories: ${blocking.map(advisory => advisory.url).join(', ')}`,
     );
   }
-  if (allowed && !allowedMatches) throw new Error('The picomatch advisory changed.');
+
+  const matchedAllowed = [];
+  for (const expected of ALLOWED_ADVISORIES) {
+    const actual = advisories.get(expected.source);
+    if (!actual) continue;
+    const matches =
+      actual.name === expected.name &&
+      actual.severity === expected.severity &&
+      actual.url === expected.url &&
+      actual.range === expected.range;
+    if (!matches) {
+      throw new Error(`The ${expected.name} advisory (${expected.url}) changed.`);
+    }
+    if (now >= Date.parse(expected.expires)) {
+      throw new Error(`The temporary ${expected.url} exception expired.`);
+    }
+    matchedAllowed.push(expected);
+  }
+
+  const unaccountedSeverity =
+    (counts.critical ?? 0) > 0 ||
+    ((counts.high ?? 0) > 0 && matchedAllowed.length === 0);
   if (unaccountedSeverity) {
-    throw new Error('High/critical nodes exist without the exact allowed root advisory.');
+    throw new Error('High/critical nodes exist without an exact allowed root advisory.');
   }
-  if (allowed && now >= Date.parse(ALLOWED.expires)) {
-    throw new Error(`The temporary ${ALLOWED.url} exception expired.`);
-  }
-  return {allowed: Boolean(allowed), counts};
+
+  return {matchedAllowed, counts};
 }
 
 function selfTest() {
-  const report = advisory => ({
-    vulnerabilities: {pkg: {via: [advisory]}},
-    metadata: {vulnerabilities: {high: 1, critical: 0, moderate: 0}},
+  const report = (advisories, overrides = {}) => ({
+    vulnerabilities: {pkg: {via: advisories}},
+    metadata: {
+      vulnerabilities: {
+        high: advisories.length > 0 ? 1 : 0,
+        critical: 0,
+        moderate: 0,
+        ...overrides,
+      },
+    },
   });
-  assert.equal(evaluate(report(ALLOWED), Date.parse('2026-11-18')).allowed, true);
-  assert.throws(() => evaluate(report({...ALLOWED, source: 99, url: 'https://example.invalid'})));
-  assert.throws(() => evaluate(report({...ALLOWED, range: '<=5.0.0'})));
-  assert.throws(() => evaluate(report(ALLOWED), Date.parse(ALLOWED.expires)));
+  const validNow = Date.parse('2026-12-30T00:00:00Z');
+
+  // Valid: both exact allowed advisories before expiration, single allowed advisory, or clean tree.
+  assert.equal(evaluate(report(ALLOWED_ADVISORIES), validNow).matchedAllowed.length, 2);
+  assert.equal(evaluate(report([ALLOWED_ADVISORIES[0]]), validNow).matchedAllowed.length, 1);
+  assert.equal(evaluate(report([], {high: 0}), validNow).matchedAllowed.length, 0);
+
+  // Tampered: range, url, name, or severity drift must fail.
+  assert.throws(() => evaluate(report([{...ALLOWED_ADVISORIES[0], range: '<=9.0.0'}]), validNow));
+  assert.throws(() => evaluate(report([{...ALLOWED_ADVISORIES[1], url: 'https://example.invalid'}]), validNow));
+  assert.throws(() => evaluate(report([{...ALLOWED_ADVISORIES[0], name: 'other-pkg'}]), validNow));
+  assert.throws(() => evaluate(report([{...ALLOWED_ADVISORIES[0], severity: 'critical'}]), validNow));
+
+  // Expired: reaching expiration timestamp must fail for every allowed advisory.
+  for (const allowed of ALLOWED_ADVISORIES) {
+    assert.throws(() => evaluate(report([allowed]), Date.parse(allowed.expires)));
+  }
+
+  // New blocking high/critical advisories or unaccounted high/critical counts must fail.
+  assert.throws(() =>
+    evaluate(
+      report([
+        ...ALLOWED_ADVISORIES,
+        {
+          source: 99,
+          name: 'new-vuln',
+          severity: 'high',
+          url: 'https://example.invalid/GHSA-new-high',
+          range: '<1.0.0',
+        },
+      ]),
+      validNow,
+    ),
+  );
+  assert.throws(() =>
+    evaluate(
+      report(
+        [
+          {
+            source: 100,
+            name: 'new-crit',
+            severity: 'critical',
+            url: 'https://example.invalid/GHSA-new-crit',
+            range: '<1.0.0',
+          },
+        ],
+        {high: 0, critical: 1},
+      ),
+      validNow,
+    ),
+  );
+  assert.throws(() => evaluate(report(ALLOWED_ADVISORIES, {critical: 1}), validNow));
+  assert.throws(() => evaluate(report([], {high: 1}), validNow));
 }
 
 selfTest();
@@ -79,15 +161,15 @@ try {
   console.error(result.stderr);
   throw new Error(`npm audit did not return JSON: ${error.message}`);
 }
-const {allowed, counts} = evaluate(report);
-if (allowed) {
+const {matchedAllowed, counts} = evaluate(report);
+for (const allowed of matchedAllowed) {
   console.warn(
-    `Temporarily allowing ${ALLOWED.url} until ${ALLOWED.expires.slice(0, 10)}: ` +
-      'all published picomatch versions are affected, and PocketRun only evaluates repository-controlled glob patterns in build/test tooling.',
+    `Temporarily allowing ${allowed.url} (${allowed.name} ${allowed.range}) until ${allowed.expires.slice(0, 10)}: ` +
+      'no upstream patched version (>8.0.0) exists, and PocketRun only minifies repository-owned static Markdown/HTML output with zero untrusted external input.',
   );
 }
 console.log(
   'Audit gate passed (0 blocking high/critical root advisories; ' +
-    `${counts.high ?? 0} affected high-severity nodes map only to the exact temporary exception; ` +
+    `${counts.high ?? 0} affected high-severity node(s) map only to ${matchedAllowed.length} exact temporary exception(s); ` +
     `${counts.moderate ?? 0} moderate).`,
 );

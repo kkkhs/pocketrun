@@ -76,7 +76,11 @@ internal class OpenAiModelTransport(
 
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
-                        throw IllegalStateException("OPENAI_HTTP_${response.code}")
+                        val errSnippet = runCatching { response.body?.string()?.take(512).orEmpty() }.getOrDefault("")
+                        val tag = classifyHttpError(errSnippet)
+                        throw IllegalStateException(
+                            if (tag != null) "OPENAI_HTTP_${response.code}:$tag" else "OPENAI_HTTP_${response.code}",
+                        )
                     }
                     val body = response.body ?: throw IllegalStateException("OPENAI_EMPTY_BODY")
                     val contentType = response.header("Content-Type").orEmpty().lowercase()
@@ -129,8 +133,21 @@ internal class OpenAiModelTransport(
     companion object {
         private val mapper = ObjectMapper()
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-        private const val MAX_EVENTS = 4_096
-        private const val MAX_WIRE_BYTES = 512 * 1024
+        private const val MAX_EVENTS = 16_384
+        private const val MAX_WIRE_BYTES = 2 * 1024 * 1024
+
+        private fun classifyHttpError(snippet: String): String? {
+            val low = snippet.lowercase()
+            return when {
+                low.contains("insufficient_quota") || low.contains("free quota exhausted") ||
+                    low.contains("quota") || low.contains("arrearage") || low.contains("balance") -> "QUOTA"
+                low.contains("image_url") || low.contains("multimodal") ||
+                    low.contains("does not support image") || low.contains("vision") ||
+                    low.contains("image length and width") -> "NO_VISION"
+                low.contains("context_length") || low.contains("maximum context") -> "CONTEXT_LIMIT"
+                else -> null
+            }
+        }
 
         private fun buildClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -209,6 +226,7 @@ internal class OpenAiModelTransport(
                 if (toolCalls.size() > 0) assistant.set<JsonNode>("tool_calls", toolCalls)
             } else {
                 val userTexts = mutableListOf<String>()
+                val userImages = mutableListOf<Pair<String, String>>()
                 for (block in content) {
                     when (block.path("type").asText()) {
                         "tool_result" -> {
@@ -224,9 +242,30 @@ internal class OpenAiModelTransport(
                             toolNode.put("content", contentText)
                         }
                         "text" -> userTexts += block.path("text").asText()
+                        "image" -> {
+                            val src = block.get("source")
+                            val mediaType = src?.path("media_type")?.asText("image/jpeg").orEmpty().ifBlank { "image/jpeg" }
+                            val data = src?.path("data")?.asText().orEmpty()
+                            if (data.isNotEmpty()) {
+                                userImages += mediaType to data
+                            }
+                        }
                     }
                 }
-                if (userTexts.isNotEmpty()) {
+                if (userImages.isNotEmpty()) {
+                    val userObj = target.addObject().put("role", "user")
+                    val parts = userObj.putArray("content")
+                    val joinedText = userTexts.joinToString("\n")
+                    if (joinedText.isNotEmpty()) {
+                        parts.addObject().put("type", "text").put("text", joinedText)
+                    }
+                    userImages.forEach { (mime, b64) ->
+                        parts.addObject()
+                            .put("type", "image_url")
+                            .putObject("image_url")
+                            .put("url", "data:$mime;base64,$b64")
+                    }
+                } else if (userTexts.isNotEmpty()) {
                     target.addObject().put("role", "user").put("content", userTexts.joinToString("\n"))
                 }
             }
@@ -341,7 +380,7 @@ internal class OpenAiModelTransport(
             outputTokens: Long,
         ): Message {
             val blocks = mutableListOf<Map<String, Any>>()
-            if (text.isNotEmpty()) {
+            if (text.isNotBlank() || (tools.isEmpty() && text.isNotEmpty())) {
                 blocks += mapOf("type" to "text", "text" to text)
             }
             tools.forEachIndexed { idx, tc ->
@@ -350,7 +389,9 @@ internal class OpenAiModelTransport(
                 require(parsedArgs is ObjectNode) { "INVALID_OPENAI_TOOL_ARGUMENTS" }
                 @Suppress("UNCHECKED_CAST")
                 val inputMap = mapper.convertValue(parsedArgs, Map::class.java) as Map<String, Any?>
-                val safeId = tc.id.ifBlank { "call_oa_$idx" }.replace(Regex("[^A-Za-z0-9_-]"), "_").take(128)
+                val safeId = tc.id.ifBlank { "call_oa_${System.nanoTime()}_$idx" }
+                    .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    .take(128)
                 blocks += mapOf(
                     "type" to "tool_use",
                     "id" to safeId,

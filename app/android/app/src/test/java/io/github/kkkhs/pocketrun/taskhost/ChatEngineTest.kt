@@ -31,7 +31,12 @@ class ChatEngineTest {
     private val capabilities = RealWorkspaceCapabilities(workspaceSession)
     private val host = TaskHost(capabilities, clock, NonceSource { "abcdefghijklmnop" })
     private val task = SingleTaskContext(host, clock)
-    private val engine = ChatEngine(task, store, clock)
+    private val engine = ChatEngine(
+        task,
+        store,
+        clock,
+        approveByPolicy = { nonce -> host.onAppUiDecision(nonce, AppUiDecision.APPROVE) },
+    )
 
     @After
     fun tearDown() {
@@ -128,6 +133,184 @@ class ChatEngineTest {
         val lastMsg = checkNotNull(store.get(convId)).messages.last()
         assertEquals("assistant", lastMsg.role)
         assertTrue(lastMsg.text.contains("拒绝"))
+    }
+
+    @Test
+    fun orphanedFailedUserPromptIsReplacedByLaterUserPromptInHistory() {
+        val conv = store.create("测试会话")
+        // Simulate an earlier failed turn that persisted a user prompt without an assistant reply,
+        // followed by a real user/assistant turn.
+        store.appendMessage(conv.id, ChatMessage("m1", "user", "用 PRoot Linux 查看 /etc/alpine-release", 10L))
+        store.appendMessage(conv.id, ChatMessage("m2", "user", "你好", 20L))
+        store.appendMessage(conv.id, ChatMessage("m3", "assistant", "你好，需要我帮你做什么？", 30L))
+
+        val transport = StreamingScriptedTransport()
+        engine.send(conv.id, "你会干啥", transport, "workspaceReady=true")
+        val call = transport.next()
+        call.reply(textMessage("我可以帮你处理文件、运行 Linux 命令和操控应用。"))
+        await { engine.state().phase == ChatPhase.COMPLETED }
+
+        assertEquals(3, call.history.size)
+        val firstText = call.history[0].content().asString()
+        assertEquals("你好", firstText)
+        assertTrue("Stale failed prompt leaked into history: $firstText", !firstText.contains("alpine-release"))
+        assertEquals("你好，需要我帮你做什么？", call.history[1].content().asString())
+        assertTrue(call.history[2].content().asString().startsWith("你会干啥"))
+    }
+
+    @Test
+    fun turboModeAutoApprovesMultiStepWorkspaceReadAndWriteWithoutPausing() {
+        engine.setApprovalMode(ChatApprovalMode.TURBO)
+        val transport = StreamingScriptedTransport()
+        val started = engine.send(null, "读取 items.csv 并写入 summary.md", transport, "workspaceReady=true")
+        val convId = checkNotNull(started.conversationId)
+
+        transport.next().reply(toolUseMessage(
+            toolCall("t1", "workspace_read_file", mapOf("path" to "items.csv")),
+            toolCall("t2", "workspace_write_file", mapOf("path" to "summary.md", "content" to "# Summary\nOK\n")),
+        ))
+        // In TURBO mode both tools auto-execute without ever waiting for phone UI approval.
+        val finalCall = transport.next()
+        finalCall.reply(textMessage("已自动完成读取与写入。"))
+        await { engine.state().phase == ChatPhase.COMPLETED }
+
+        val saved = checkNotNull(store.get(convId)).messages.last()
+        assertEquals(2, saved.tools.size)
+        assertEquals("workspace.read_file", saved.tools[0].tool)
+        assertEquals("workspace.write_file", saved.tools[1].tool)
+        assertEquals("# Summary\nOK\n", workspaceSession.readTextFile("summary.md").content)
+    }
+
+    @Test
+    fun autoSafeModeAutoApprovesReadButAsksBeforeWrite() {
+        engine.setApprovalMode(ChatApprovalMode.AUTO_SAFE)
+        val transport = StreamingScriptedTransport()
+        engine.send(null, "读取 items.csv 再写入 note.md", transport, "workspaceReady=true")
+
+        transport.next().reply(toolUseMessage(
+            toolCall("r1", "workspace_read_file", mapOf("path" to "items.csv")),
+            toolCall("w1", "workspace_write_file", mapOf("path" to "note.md", "content" to "hello")),
+        ))
+        // Read auto-approves; write pauses for phone approval.
+        await { engine.state().phase == ChatPhase.WAITING_APPROVAL }
+        assertEquals("workspace.write_file", engine.state().pendingApproval?.tool)
+
+        // Switching to TURBO mid-turn immediately unblocks the waiting write step.
+        engine.setApprovalMode(ChatApprovalMode.TURBO)
+        transport.next().reply(textMessage("写入完成。"))
+        await { engine.state().phase == ChatPhase.COMPLETED }
+        assertEquals("hello", workspaceSession.readTextFile("note.md").content)
+    }
+
+    @Test
+    fun truncatedMaxTokensTextReplyIsPreservedInsteadOfDiscarded() {
+        val transport = StreamingScriptedTransport()
+        val started = engine.send(null, "写一篇超长分析", transport, "workspaceReady=true")
+        val convId = checkNotNull(started.conversationId)
+
+        transport.next().reply(
+            buildMessage(
+                StopReason.MAX_TOKENS,
+                listOf(ContentBlock.ofText(TextBlock.builder().citations(emptyList()).text("这是很长的前半段回答").build())),
+                4096L,
+            ),
+        )
+        await { engine.state().phase == ChatPhase.COMPLETED }
+
+        val reply = checkNotNull(store.get(convId)).messages.last().text
+        assertTrue(reply.startsWith("这是很长的前半段回答"))
+        assertTrue(reply.contains("继续"))
+    }
+
+    @Test
+    fun retryingFailedTailUserPromptDoesNotDuplicateUserBubble() {
+        val conv = store.create("重试测试")
+        store.appendMessage(
+            conv.id,
+            ChatMessage(id = ConversationCodec.newMessageId(), role = "user", text = "帮我总结一下", timestampMillis = 100L),
+        )
+        val transport = StreamingScriptedTransport()
+        engine.send(conv.id, "帮我总结一下", transport, "workspaceFiles=[items.csv]")
+        val call = transport.next()
+        assertEquals(1, call.history.size)
+        call.reply(textMessage("总结完成"))
+        await { engine.state().phase == ChatPhase.COMPLETED }
+
+        val messages = checkNotNull(store.get(conv.id)).messages
+        assertEquals(listOf("user", "assistant"), messages.map { it.role })
+        assertEquals("帮我总结一下", messages[0].text)
+        assertEquals("总结完成", messages[1].text)
+    }
+
+    @Test
+    fun priorAssistantToolTracesAreIncludedInFollowUpHistory() {
+        val conv = store.create("应用商店")
+        store.appendMessage(
+            conv.id,
+            ChatMessage(id = ConversationCodec.newMessageId(), role = "user", text = "打开QQ", timestampMillis = 100L),
+        )
+        store.appendMessage(
+            conv.id,
+            ChatMessage(
+                id = ConversationCodec.newMessageId(),
+                role = "assistant",
+                text = "手机上没有安装QQ，要去应用商店下载吗？",
+                timestampMillis = 200L,
+                tools = listOf(ChatToolTrace("app.list_apps", "succeeded", "查「QQ」命中 1 个（腾讯视频）")),
+            ),
+        )
+        val transport = StreamingScriptedTransport()
+        engine.send(conv.id, "可以", transport, "displayReady=true; appStore=应用商店 (com.bbk.appstore); approvalMode=turbo")
+        val call = transport.next()
+        val historyText = call.history.joinToString("\n") { it.content().toString() }
+        assertTrue(historyText.contains("app.list_apps"))
+        assertTrue(historyText.contains("查「QQ」命中 1 个"))
+        assertTrue(historyText.contains("com.bbk.appstore"))
+        call.reply(textMessage("正在打开应用商店搜索QQ。"))
+        await { engine.state().phase == ChatPhase.COMPLETED }
+    }
+
+    @Test
+    fun lifecycleCallbackEmitsPhaseTransitionsForForegroundKeepAlive() {
+        val phases = mutableListOf<ChatPhase>()
+        val trackedEngine = ChatEngine(
+            task,
+            store,
+            clock,
+            approveByPolicy = { nonce -> host.onAppUiDecision(nonce, AppUiDecision.APPROVE) },
+            onLifecycleChange = { phase, _, _ ->
+                synchronized(phases) { phases += phase }
+            },
+        )
+        try {
+            val transport = StreamingScriptedTransport()
+            trackedEngine.send(null, "帮我看一下工作区文件", transport, "workspaceReady=true")
+            val call1 = transport.next()
+            call1.reply(toolUseMessage(toolCall("t1", "workspace_write_file", mapOf("path" to "lifecycle.md", "content" to "ok"))))
+            val approvalDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+            while (trackedEngine.state().phase != ChatPhase.WAITING_APPROVAL) {
+                if (System.nanoTime() >= approvalDeadline) {
+                    fail("Timed out waiting for WAITING_APPROVAL; state=${trackedEngine.state()}")
+                }
+                Thread.sleep(15)
+            }
+            val nonce = checkNotNull(trackedEngine.state().pendingApproval?.requestNonce)
+            host.onAppUiDecision(nonce, AppUiDecision.APPROVE)
+            val call2 = transport.next()
+            call2.reply(textMessage("工作区已查看完毕。"))
+            val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+            while (trackedEngine.state().phase != ChatPhase.COMPLETED) {
+                if (System.nanoTime() >= end) fail("Timed out waiting for trackedEngine completion")
+                Thread.sleep(15)
+            }
+            val recorded = synchronized(phases) { phases.toList() }
+            assertTrue("Expected STREAMING in $recorded", recorded.contains(ChatPhase.STREAMING))
+            assertTrue("Expected WAITING_APPROVAL in $recorded", recorded.contains(ChatPhase.WAITING_APPROVAL))
+            assertTrue("Expected TOOL_EXECUTING in $recorded", recorded.contains(ChatPhase.TOOL_EXECUTING))
+            assertEquals(ChatPhase.COMPLETED, recorded.last())
+        } finally {
+            trackedEngine.close()
+        }
     }
 
     @Test

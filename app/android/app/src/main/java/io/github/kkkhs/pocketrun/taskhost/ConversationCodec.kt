@@ -22,6 +22,7 @@ internal data class ChatMessage(
     val timestampMillis: Long,
     val tools: List<ChatToolTrace> = emptyList(),
     val outputTokens: Long = 0L,
+    val imagePath: String? = null,
 )
 
 internal data class ChatConversation(
@@ -37,13 +38,13 @@ internal data class ConversationSnapshot(
 )
 
 internal object ConversationCodec {
-    const val MAX_CONVERSATIONS = 24
-    const val MAX_MESSAGES_PER_CONVERSATION = 48
+    const val MAX_CONVERSATIONS = 64
+    const val MAX_MESSAGES_PER_CONVERSATION = 200
     const val MAX_TITLE_BYTES = 128
-    const val MAX_MESSAGE_BYTES = 8_192
+    const val MAX_MESSAGE_BYTES = 32_768
     const val MAX_TOOL_SUMMARY_BYTES = 512
-    const val MAX_TOOLS_PER_MESSAGE = 16
-    const val MAX_STORE_BYTES = 65_536
+    const val MAX_TOOLS_PER_MESSAGE = 200
+    const val MAX_STORE_BYTES = 4_194_304
 
     private val mapper = ObjectMapper()
     private val CONV_ID = Regex("conv_[a-f0-9]{32}")
@@ -114,6 +115,9 @@ internal object ConversationCodec {
                 msgNode.put("text", msg.text)
                 msgNode.put("timestampMillis", msg.timestampMillis)
                 msgNode.put("outputTokens", msg.outputTokens)
+                if (!msg.imagePath.isNullOrBlank()) {
+                    msgNode.put("imagePath", msg.imagePath.take(512))
+                }
                 val toolsNode = msgNode.putArray("tools")
                 msg.tools.forEach { trace ->
                     require(utf8(trace.tool).size in 1..96 && utf8(trace.status).size in 1..32 &&
@@ -159,6 +163,7 @@ internal object ConversationCodec {
                     require(t is ObjectNode) { "INVALID_TOOL_TRACE" }
                     tools += ChatToolTrace(reqString(t, "tool"), reqString(t, "status"), reqString(t, "summary"))
                 }
+                val imagePath = m.get("imagePath")?.takeIf { it.isTextual }?.textValue()?.ifBlank { null }
                 messages += ChatMessage(
                     id = reqString(m, "id"),
                     role = reqString(m, "role"),
@@ -166,6 +171,7 @@ internal object ConversationCodec {
                     timestampMillis = reqLong(m, "timestampMillis"),
                     tools = tools,
                     outputTokens = reqLong(m, "outputTokens"),
+                    imagePath = imagePath,
                 )
             }
             conversations += ChatConversation(id, title, createdAt, updatedAt, messages)

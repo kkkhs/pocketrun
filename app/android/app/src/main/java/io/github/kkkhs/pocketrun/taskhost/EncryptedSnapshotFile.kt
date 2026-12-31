@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -17,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
 internal object EncryptedSnapshotFile {
     private const val VERSION: Byte = 1
     private const val OVERHEAD = 29
+    private const val MAX_ALLOWED_PLAIN_BYTES = 4_194_304
 
     fun isPresent(file: AtomicFile) = stateFiles(file).map(::isRegularOrAbsent).any { it }
 
@@ -31,18 +33,22 @@ internal object EncryptedSnapshotFile {
     }
 
     private fun readEnvelope(file: AtomicFile, maxPlainBytes: Int): ByteArray {
-        require(maxPlainBytes in 1..65_536)
+        require(maxPlainBytes in 1..MAX_ALLOWED_PLAIN_BYTES)
+        val maxEnvelope = maxPlainBytes + OVERHEAD
         return file.openRead().use { input ->
             require(OsConstants.S_ISREG(Os.fstat(input.fd).st_mode)) { "INVALID_SNAPSHOT_FILE" }
-            val bytes = ByteArray(maxPlainBytes + OVERHEAD + 1)
-            var size = 0
-            while (size < bytes.size) {
-                val count = input.read(bytes, size, bytes.size - size)
+            val out = ByteArrayOutputStream(minOf(4096, maxEnvelope))
+            val chunk = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(chunk)
                 if (count < 0) break
-                size += count
+                total += count
+                require(total <= maxEnvelope) { "ENCRYPTED_SNAPSHOT_BUDGET" }
+                out.write(chunk, 0, count)
             }
-            require(size in OVERHEAD..maxPlainBytes + OVERHEAD) { "ENCRYPTED_SNAPSHOT_BUDGET" }
-            bytes.copyOf(size)
+            require(total >= OVERHEAD) { "ENCRYPTED_SNAPSHOT_BUDGET" }
+            out.toByteArray()
         }
     }
 
@@ -59,7 +65,7 @@ internal object EncryptedSnapshotFile {
     }
 
     fun write(file: AtomicFile, alias: String, aad: ByteArray, plaintext: ByteArray, maxPlainBytes: Int) {
-        require(maxPlainBytes in 1..65_536 && plaintext.size <= maxPlainBytes) { "ENCRYPTED_SNAPSHOT_BUDGET" }
+        require(maxPlainBytes in 1..MAX_ALLOWED_PLAIN_BYTES && plaintext.size <= maxPlainBytes) { "ENCRYPTED_SNAPSHOT_BUDGET" }
         isPresent(file) // Reject unreadable or nonregular atomic-file state before replacing it.
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(alias, true))

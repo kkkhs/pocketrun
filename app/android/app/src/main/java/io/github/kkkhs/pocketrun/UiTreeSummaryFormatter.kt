@@ -11,6 +11,7 @@ internal object UiTreeSummaryFormatter {
     data class Summary(
         val topPackage: String,
         val elementCount: Int,
+        val rawNodeCount: Int,
         val truncated: Boolean,
         val text: String,
     )
@@ -20,26 +21,60 @@ internal object UiTreeSummaryFormatter {
             return Summary(
                 topPackage = "",
                 elementCount = 0,
+                rawNodeCount = tree.nodes.size,
                 truncated = tree.truncated,
                 text = "(screen status=${tree.status.wire}, no visible UI elements)",
             )
         }
         val packageCounts = linkedMapOf<String, Int>()
+        for (node in tree.nodes) {
+            if (node.packageName.isNotBlank()) {
+                packageCounts[node.packageName] = (packageCounts[node.packageName] ?: 0) + 1
+            }
+        }
+        val topPackage = packageCounts.maxByOrNull { it.value }?.key.orEmpty()
+
+        val strict = collectElements(tree, clampOutOfBounds = false)
+        val chosen = if (strict.lines.isEmpty()) collectElements(tree, clampOutOfBounds = true) else strict
+        val body = if (chosen.lines.isEmpty()) {
+            "(no interactive or text nodes; rawNodes=${tree.nodes.size})"
+        } else {
+            chosen.lines.joinToString("\n")
+        }
+        return Summary(
+            topPackage = topPackage,
+            elementCount = chosen.lines.size,
+            rawNodeCount = tree.nodes.size,
+            truncated = chosen.truncated,
+            text = body,
+        )
+    }
+
+    private data class Collected(val lines: List<String>, val truncated: Boolean)
+
+    private fun collectElements(tree: UiTreeCodec.Tree, clampOutOfBounds: Boolean): Collected {
         val lines = mutableListOf<String>()
         var bytes = 0
         var truncated = tree.truncated
 
         for (node in tree.nodes) {
-            if (node.packageName.isNotBlank()) {
-                packageCounts[node.packageName] = (packageCounts[node.packageName] ?: 0) + 1
-            }
             val width = node.right - node.left
             val height = node.bottom - node.top
-            if (width <= 0 || height <= 0) continue
+            val rawCx = (node.left + node.right) / 2
+            val rawCy = (node.top + node.bottom) / 2
 
-            val cx = (node.left + node.right) / 2
-            val cy = (node.top + node.bottom) / 2
-            if (cx !in 0 until DisplayInputPolicy.WIDTH || cy !in 0 until DisplayInputPolicy.HEIGHT) continue
+            val cx: Int
+            val cy: Int
+            if (!clampOutOfBounds) {
+                if (width <= 0 || height <= 0) continue
+                if (rawCx !in 0 until DisplayInputPolicy.WIDTH || rawCy !in 0 until DisplayInputPolicy.HEIGHT) continue
+                cx = rawCx
+                cy = rawCy
+            } else {
+                if (width < 0 || height < 0) continue
+                cx = rawCx.coerceIn(0, DisplayInputPolicy.WIDTH - 1)
+                cy = rawCy.coerceIn(0, DisplayInputPolicy.HEIGHT - 1)
+            }
 
             val label = buildLabel(node)
             val shortId = node.viewId.substringAfterLast('/', "").take(32)
@@ -90,15 +125,7 @@ internal object UiTreeSummaryFormatter {
             lines += line
             bytes += lineBytes
         }
-
-        val topPackage = packageCounts.maxByOrNull { it.value }?.key.orEmpty()
-        val body = if (lines.isEmpty()) "(no interactive or text nodes)" else lines.joinToString("\n")
-        return Summary(
-            topPackage = topPackage,
-            elementCount = lines.size,
-            truncated = truncated,
-            text = body,
-        )
+        return Collected(lines, truncated)
     }
 
     private fun buildLabel(node: UiTreeCodec.Node): String {

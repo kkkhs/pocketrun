@@ -1,3 +1,14 @@
 <resources>
     <string name="app_name">PocketRun</string>
+    <string name="shortcut_quick_ask_short">快捷弹窗</string>
+    <string name="shortcut_quick_ask_long">弹出 PocketRun 快捷对话窗</string>
+    <string name="shortcut_twin_short">手机分身</string>
+    <string name="shortcut_twin_long">打开后台手机分身</string>
+    <string name="shortcut_inbox_short">今日动态</string>
+    <string name="shortcut_inbox_long">查看今日简报与定时任务</string>
+    <string name="qs_tile_label">PocketRun</string>
+    <string name="widget_label">PocketRun 快捷输入条</string>
+    <string name="accessibility_service_label">PocketRun 屏幕与手势助手</string>
+    <string name="accessibility_service_summary">免无线调试看屏并替你点按、滑动和输入</string>
+    <string name="accessibility_service_description">仅在你主动发起实时控屏或任务请求时读取当前屏幕并执行点按、滑动与输入操作，支持悬浮字幕窗、可视化操作指针与通知栏一键随时停止。</string>
 </resources>

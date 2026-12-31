@@ -297,6 +297,7 @@ class TaskHost private constructor(
         request.executionEpoch = executionSequence
         val effectiveTimeoutNanos = when (val act = request.action) {
             is ParsedAction.RunLinuxShell -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(act.timeoutSec.toLong() + 3L))
+            is ParsedAction.WebSearch, is ParsedAction.WebFetch -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(15L))
             is ParsedAction.OpenApp -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(12L))
             ParsedAction.ObserveApp, is ParsedAction.AppSwipe -> maxOf(executionTimeoutNanos, TimeUnit.SECONDS.toNanos(8L))
             else -> executionTimeoutNanos
@@ -312,6 +313,26 @@ class TaskHost private constructor(
             when (val binding = launch.request.binding) {
                 is Binding.Device -> capabilities.prepareDeviceInfo(binding.target)
                 is Binding.AppList -> capabilities.prepareListApps(binding.target, binding.query)
+                is Binding.Web -> when (val action = binding.action) {
+                    is ParsedAction.WebSearch -> capabilities.prepareWebSearch(binding.target, action.query, action.limit)
+                    is ParsedAction.WebFetch -> capabilities.prepareWebFetch(binding.target, action.url)
+                    else -> error("Web action was bound")
+                }
+                is Binding.Schedule -> when (val action = binding.action) {
+                    ParsedAction.ScheduleList -> capabilities.prepareScheduleList(binding.target)
+                    is ParsedAction.ScheduleCreate -> capabilities.prepareScheduleCreate(
+                        binding.target,
+                        action.title,
+                        action.prompt,
+                        action.scheduleKind,
+                        action.hour,
+                        action.minute,
+                        action.intervalHours,
+                    )
+                    is ParsedAction.ScheduleDelete -> capabilities.prepareScheduleDelete(binding.target, action.taskId)
+                    else -> error("Schedule action was bound")
+                }
+                is Binding.Memory -> capabilities.prepareMemoryRemember(binding.target, binding.note)
                 is Binding.Linux -> capabilities.prepareCountDemoCsv(binding.target, binding.csv)
                 is Binding.LinuxShell -> capabilities.prepareLinuxShell(binding.target, binding.command, binding.timeoutSec)
                 is Binding.Workspace -> when (val action = binding.action) {
@@ -598,16 +619,37 @@ class TaskHost private constructor(
             if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Installed apps query is unavailable.")
             Binding.AppList(target, action.query)
         }
+        is ParsedAction.WebSearch, is ParsedAction.WebFetch -> {
+            val target = snapshot("Web capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Web capability is unavailable.")
+            Binding.Web(target, action)
+        }
+        ParsedAction.ScheduleList, is ParsedAction.ScheduleCreate, is ParsedAction.ScheduleDelete -> {
+            val target = snapshot("Schedule capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Scheduled tasks store is unavailable.")
+            Binding.Schedule(target, action)
+        }
+        is ParsedAction.MemoryRemember -> {
+            val target = snapshot("Memory capability") { capabilities.currentDeviceInfoTarget() }
+            requireUid(target.packageUid)
+            if (!target.available) throw ToolValidationException("BACKEND_NOT_READY", "Memory store is unavailable.")
+            Binding.Memory(target, action.note)
+        }
         is ParsedAction.OpenApp,
         ParsedAction.ObserveApp,
         is ParsedAction.AppTap,
         is ParsedAction.AppSwipe,
         is ParsedAction.AppInputText,
         is ParsedAction.AppPressKey -> {
-            val target = snapshot("Typed Binder virtual display") { capabilities.currentDisplayTarget() }
+            val target = snapshot("Display control") { capabilities.currentDisplayTarget() }
             requireUid(target.packageUid)
-            if (!target.backendReady || target.displayId <= 0 || target.displayEpoch <= 0) {
-                throw ToolValidationException("DISPLAY_NOT_READY", "Virtual display is not active; connect wireless ADB and start a virtual display first.")
+            if (!isValidDisplayTarget(target)) {
+                throw ToolValidationException(
+                    "DISPLAY_NOT_READY",
+                    "No display control engine is active; enable Accessibility Service or start a virtual display first.",
+                )
             }
             val displayAction = when (action) {
                 is ParsedAction.OpenApp -> DisplayAction.OpenApp(action.packageName)
@@ -626,7 +668,7 @@ class TaskHost private constructor(
             if (!target.backendReady) {
                 throw ToolValidationException("BACKEND_NOT_READY", "Typed Binder virtual-display backend is not ready.")
             }
-            if (target.displayId <= 0 || target.displayEpoch <= 0) {
+            if (target.engineKind != DisplayEngineKind.VIRTUAL_DISPLAY || !isValidDisplayTarget(target)) {
                 throw ToolValidationException("INVALID_DISPLAY_TARGET", "Owned virtual display target is invalid.")
             }
             if (action.expectedDisplayId != target.displayId ||
@@ -665,6 +707,30 @@ class TaskHost private constructor(
                 }
             }
             is Binding.AppList -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
+            is Binding.Web -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
+            is Binding.Schedule -> {
+                val current = capabilities.currentDeviceInfoTarget()
+                when {
+                    !current.available -> "BACKEND_DEATH"
+                    current != binding.target -> "TARGET_CHANGED"
+                    else -> null
+                }
+            }
+            is Binding.Memory -> {
                 val current = capabilities.currentDeviceInfoTarget()
                 when {
                     !current.available -> "BACKEND_DEATH"
@@ -717,6 +783,7 @@ class TaskHost private constructor(
                 val current = capabilities.currentDisplayTarget()
                 when {
                     !current.backendReady -> "BACKEND_DEATH"
+                    !isValidDisplayTarget(current) -> "TARGET_CHANGED"
                     current != binding.target -> "TARGET_CHANGED"
                     else -> null
                 }
@@ -738,6 +805,33 @@ class TaskHost private constructor(
             is Binding.AppList -> parts += listOf(
                 "packageUid" to binding.target.packageUid.toString(),
                 "query" to binding.query.orEmpty(),
+            )
+            is Binding.Web -> {
+                parts += "packageUid" to binding.target.packageUid.toString()
+                when (val act = binding.action) {
+                    is ParsedAction.WebSearch -> parts += listOf("query" to act.query, "limit" to act.limit.toString())
+                    is ParsedAction.WebFetch -> parts += "url" to act.url
+                    else -> Unit
+                }
+            }
+            is Binding.Schedule -> {
+                parts += "packageUid" to binding.target.packageUid.toString()
+                when (val act = binding.action) {
+                    is ParsedAction.ScheduleCreate -> parts += listOf(
+                        "title" to act.title,
+                        "prompt" to act.prompt,
+                        "scheduleKind" to act.scheduleKind.wireName,
+                        "hour" to act.hour.toString(),
+                        "minute" to act.minute.toString(),
+                        "intervalHours" to act.intervalHours.toString(),
+                    )
+                    is ParsedAction.ScheduleDelete -> parts += "taskId" to act.taskId
+                    else -> Unit
+                }
+            }
+            is Binding.Memory -> parts += listOf(
+                "packageUid" to binding.target.packageUid.toString(),
+                "note" to binding.note,
             )
             is Binding.Linux -> parts += listOf(
                 "packageUid" to binding.target.packageUid.toString(),
@@ -771,6 +865,7 @@ class TaskHost private constructor(
             is Binding.Display -> {
                 parts += listOf(
                     "packageUid" to binding.target.packageUid.toString(),
+                    "engineKind" to binding.target.engineKind.wireName,
                     "displayEpoch" to binding.target.displayEpoch.toString(),
                     "displayId" to binding.target.displayId.toString(),
                 )
@@ -845,6 +940,25 @@ class TaskHost private constructor(
     private fun ActiveRequest.targetLabel(): String = when (val value = binding) {
         is Binding.Device -> "PocketRun App UID ${value.target.packageUid}"
         is Binding.AppList -> "已安装可启动应用列表 · UID ${value.target.packageUid}"
+        is Binding.Web -> when (val act = value.action) {
+            is ParsedAction.WebSearch -> "联网搜索「${act.query.take(40)}」"
+            is ParsedAction.WebFetch -> "读取公开网页 ${act.url.take(64)}"
+            else -> "公开网络能力 · UID ${value.target.packageUid}"
+        }
+        is Binding.Schedule -> when (val act = value.action) {
+            ParsedAction.ScheduleList -> "查看定时任务列表"
+            is ParsedAction.ScheduleCreate -> {
+                val whenText = when (act.scheduleKind) {
+                    ScheduleKind.DAILY -> "每天 %02d:%02d".format(act.hour, act.minute)
+                    ScheduleKind.INTERVAL_HOURS -> "每 ${act.intervalHours} 小时"
+                    ScheduleKind.ONCE -> "单次 %02d:%02d".format(act.hour, act.minute)
+                }
+                "创建定时任务「${act.title}」（$whenText）"
+            }
+            is ParsedAction.ScheduleDelete -> "删除定时任务 ${act.taskId}"
+            else -> "定时任务调度 · UID ${value.target.packageUid}"
+        }
+        is Binding.Memory -> "保存偏好记忆「${value.note.take(40)}」"
         is Binding.Linux -> "${CanonicalChildPath.DEMO_GUEST_PATH} · rootfs ${value.target.rootfsGeneration} · UID ${value.target.packageUid}"
         is Binding.LinuxShell -> "PRoot/Alpine Shell（/workspace · 超时 ${value.timeoutSec}s）· UID ${value.target.packageUid}"
         is Binding.Workspace -> "private ${if (value.action == ParsedAction.ReadDemoCsv) "items.csv disclosure" else "result.txt no-overwrite publication"} · input ${value.target.inputDigest} · UID ${value.target.packageUid}"
@@ -854,15 +968,27 @@ class TaskHost private constructor(
             is ParsedAction.WriteWorkspaceFile -> "写入工作区文件 ${act.path}（${act.content.toByteArray(Charsets.UTF_8).size} 字节） · UID ${value.target.packageUid}"
             else -> "工作区 · UID ${value.target.packageUid}"
         }
-        is Binding.Display -> when (val act = value.action) {
-            is DisplayAction.OpenApp -> "虚拟屏 #${value.target.displayId} · 打开应用 ${act.packageName} · epoch ${value.target.displayEpoch}"
-            DisplayAction.ObserveScreen -> "虚拟屏 #${value.target.displayId} · 读取界面控件与画面 · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppTap -> "虚拟屏 #${value.target.displayId} · 点击 (${act.x}, ${act.y}) · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppSwipe -> "虚拟屏 #${value.target.displayId} · 滑动 (${act.x1},${act.y1})→(${act.x2},${act.y2}) · epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppInputText -> "虚拟屏 #${value.target.displayId} · 输入文本（${act.text.length} 字）· epoch ${value.target.displayEpoch}"
-            is DisplayAction.AppPressKey -> "虚拟屏 #${value.target.displayId} · 按下按键 ${act.key} · epoch ${value.target.displayEpoch}"
-            else -> "virtual display ${value.target.displayId} · epoch ${value.target.displayEpoch} · PocketRun UID ${value.target.packageUid}"
+        is Binding.Display -> {
+            val prefix = when (value.target.engineKind) {
+                DisplayEngineKind.ACCESSIBILITY -> "无障碍直控"
+                else -> "虚拟屏 #${value.target.displayId}"
+            }
+            when (val act = value.action) {
+                is DisplayAction.OpenApp -> "$prefix · 打开应用 ${act.packageName} · epoch ${value.target.displayEpoch}"
+                DisplayAction.ObserveScreen -> "$prefix · 读取界面控件与画面 · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppTap -> "$prefix · 点击 (${act.x}, ${act.y}) · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppSwipe -> "$prefix · 滑动 (${act.x1},${act.y1})→(${act.x2},${act.y2}) · epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppInputText -> "$prefix · 输入文本（${act.text.length} 字）· epoch ${value.target.displayEpoch}"
+                is DisplayAction.AppPressKey -> "$prefix · 按下按键 ${act.key} · epoch ${value.target.displayEpoch}"
+                else -> "virtual display ${value.target.displayId} · epoch ${value.target.displayEpoch} · PocketRun UID ${value.target.packageUid}"
+            }
         }
+    }
+
+    private fun isValidDisplayTarget(target: DisplayTarget): Boolean = when (target.engineKind) {
+        DisplayEngineKind.VIRTUAL_DISPLAY -> target.backendReady && target.displayEpoch > 0L && target.displayId > 0
+        DisplayEngineKind.ACCESSIBILITY -> target.backendReady && target.displayEpoch > 0L && target.displayId == 0
+        DisplayEngineKind.NONE -> false
     }
 
     private fun requireUid(uid: Int) {
@@ -887,6 +1013,15 @@ class TaskHost private constructor(
         data class AppList(val target: DeviceInfoTarget, val query: String?) : Binding {
             override val backendEpoch = "app:${target.packageUid}"
         }
+        data class Web(val target: DeviceInfoTarget, val action: ParsedAction) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
+        data class Schedule(val target: DeviceInfoTarget, val action: ParsedAction) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
+        data class Memory(val target: DeviceInfoTarget, val note: String) : Binding {
+            override val backendEpoch = "app:${target.packageUid}"
+        }
         data class Linux(val target: LinuxTarget, val csv: Path) : Binding {
             override val backendEpoch = "rootfs:${target.rootfsGeneration}:${target.packageUid}"
         }
@@ -900,7 +1035,7 @@ class TaskHost private constructor(
             override val backendEpoch = "workspace-root:${target.packageUid}"
         }
         data class Display(val target: DisplayTarget, val action: DisplayAction) : Binding {
-            override val backendEpoch = "display:${target.displayEpoch}:${target.displayId}:${target.packageUid}"
+            override val backendEpoch = target.backendEpoch()
         }
     }
 

@@ -146,9 +146,7 @@ if (bounds.left > bounds.right || bounds.top > bounds.bottom) {
 
 第 16 章真正跨过了 Android AI 助手最关键的门槛：**从“只能操作自己的教学 Demo”升级为“能在后台隔离虚拟屏里打开、看懂、点击、滑动、输入中文操作任意第三方 App，并把画面实时嵌在对话页供用户监看与审批”**，同时补齐了断网退避重试与免费模型一键预设。
 
-对照最新的 [Ditto 功能对照（含 v0.1.23 特性）](ditto-parity.md)，后续第 17 章可以按需继续推进：
-- **引导式一键无线 ADB 配对向导 + 前台保活服务（`AgentService`）**：把连接无线调试从「实验室」做成面向普通用户的分步引导卡片；
-- **可选的受控主屏模式 / 终端 `adb_shell` 桥接 / 多模态截图直传**：支持无法在虚拟屏运行的特殊应用（带显式授权与视觉边框提示）以及把压缩后的虚拟屏画面直接送给视觉大模型。
+对照最新的 [Ditto 功能对照（含 v0.1.23 特性）](ditto-parity.md)，下一步请继续阅读 **[第 17 章：把 PocketRun 打磨成真正高级的移动端 AI Agent 产品](chapter-17.md)**——落地原创「口袋执行键」品牌标识、单层悬浮顶栏与侧滑抽屉、去气泡全宽文档流、无竖线 GFM 表格与三大 Bottom Sheet（产物预览、86% 虚拟屏大屏预览、一键无线配对向导）！
 
 - **核心源码入口**：[IPrivilegedBackend.aidl](https://github.com/kkkhs/pocketrun/blob/main/app/android/app/src/main/aidl/io/github/kkkhs/pocketrun/IPrivilegedBackend.aidl) · [VirtualDisplaySession.kt](https://github.com/kkkhs/pocketrun/blob/main/app/android/app/src/main/java/io/github/kkkhs/pocketrun/VirtualDisplaySession.kt) · [DisplayInput.kt](https://github.com/kkkhs/pocketrun/blob/main/app/android/app/src/main/java/io/github/kkkhs/pocketrun/DisplayInput.kt) · [DisplayAutomation.kt](https://github.com/kkkhs/pocketrun/blob/main/app/android/app/src/main/java/io/github/kkkhs/pocketrun/DisplayAutomation.kt) · [UiTreeSummaryFormatter.kt](https://github.com/kkkhs/pocketrun/blob/main/app/android/app/src/main/java/io/github/kkkhs/pocketrun/UiTreeSummaryFormatter.kt) · [ChatScreen.tsx](https://github.com/kkkhs/pocketrun/blob/main/app/ChatScreen.tsx)
 - **测试与验证档案**：[实机验收与工程档案](verification-records.md)

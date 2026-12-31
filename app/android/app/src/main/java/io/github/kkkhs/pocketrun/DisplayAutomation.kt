@@ -3,6 +3,7 @@ package io.github.kkkhs.pocketrun
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.HandlerThread
 import android.os.Looper
@@ -89,11 +90,11 @@ internal class DisplayAutomation(private val displayId: Int) : Closeable {
                             query.checkDeadline()
                             if (node.isEditable && node.isFocused) {
                                 target?.let { @Suppress("DEPRECATION") it.recycle() }
-                                target = AccessibilityNodeInfo.obtain(node)
+                                target = cloneNode(node)
                                 return
                             }
                             if (target == null && node.isEditable && node.isEnabled) {
-                                target = AccessibilityNodeInfo.obtain(node)
+                                target = cloneNode(node)
                             }
                             for (i in 0 until node.childCount) {
                                 val child = node.getChild(i) ?: continue
@@ -244,7 +245,7 @@ internal class DisplayAutomation(private val displayId: Int) : Closeable {
                 after.threads.filter { thread -> before.threads.none { it === thread } }.forEach { thread ->
                     Log.i("PocketRun-UiAutomation", "connect-return sourceApk=${System.getProperty("java.class.path")} " +
                         "backendUID=${Process.myUid()} backendPID=${Process.myPid()} displayId=$displayId " +
-                        "thread=${thread.name}/${thread.id} identity=${System.identityHashCode(thread)} " +
+                        "thread=${thread.name}/${thread.compatId()} identity=${System.identityHashCode(thread)} " +
                         "groupIdentity=${System.identityHashCode(thread.threadGroup)}")
                 }
             }
@@ -292,13 +293,11 @@ internal class DisplayAutomation(private val displayId: Int) : Closeable {
                     }
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
-                    // Off-screen clipped RecyclerView/ScrollView children on Android 16 can report
-                    // inverted bounds (e.g. top > bottom). Skip invisible non-root subtrees cleanly.
-                    if (bounds.left > bounds.right || bounds.top > bounds.bottom) {
-                        if (parent >= 0) return
-                        bounds.right = maxOf(bounds.left, bounds.right)
-                        bounds.bottom = maxOf(bounds.top, bounds.bottom)
-                    }
+                    // Some OEM / Android 16 container views (e.g. RecyclerView wrappers) can report
+                    // inverted bounds while their descendants have valid on-screen bounds. Normalize
+                    // bounds instead of aborting recursion so visible child subtrees are never dropped.
+                    if (bounds.left > bounds.right) bounds.right = bounds.left
+                    if (bounds.top > bounds.bottom) bounds.bottom = bounds.top
                     val record = UiTreeCodec.Node(parent, windowId, depth,
                         field(node.className), field(node.packageName), field(node.viewIdResourceName),
                         field(node.text), field(node.contentDescription),
@@ -429,13 +428,25 @@ internal class DisplayAutomation(private val displayId: Int) : Closeable {
                 // Captured only inside this connect's private group, by object + Looper identity.
                 // No hidden fields/state edits, process-wide name matching, or service takeover.
                 Log.i("PocketRun-UiAutomation", "callback-quit backendUID=${Process.myUid()} backendPID=${Process.myPid()} " +
-                    "displayId=$displayId thread=${thread.name}/${thread.id} identity=${System.identityHashCode(thread)}")
+                    "displayId=$displayId thread=${thread.name}/${thread.compatId()} identity=${System.identityHashCode(thread)}")
                 (thread as HandlerThread).looper?.quit()
             }
             Log.i("PocketRun-UiAutomation", "cleanup backendUID=${Process.myUid()} backendPID=${Process.myPid()} " +
                 "displayId=$displayId callbackThreadsExited=$drained")
         }
     }
+
+    private fun cloneNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AccessibilityNodeInfo(node)
+        } else {
+            @Suppress("DEPRECATION")
+            AccessibilityNodeInfo.obtain(node)
+        }
+
+    // Thread.getId() is deprecated in Java 19+/API 37; Thread.threadId() is unavailable below API 36.
+    @Suppress("DEPRECATION")
+    private fun Thread.compatId(): Long = id
 
     private fun status(value: UiTreeCodec.Status) = UiTreeCodec.Tree(displayId, value, false, emptyList())
     private class DeadlineExceeded : RuntimeException()

@@ -124,6 +124,35 @@ class TaskHostTest {
     }
 
     @Test
+    fun displayEngineKindValidationEnforcesStrictVirtualAndAccessibilityInvariants() {
+        // VIRTUAL_DISPLAY must never degrade to main display 0.
+        capabilities.display = DisplayTarget(4L, 0, 10469, backendReady = true, engineKind = DisplayEngineKind.VIRTUAL_DISPLAY)
+        validation("DISPLAY_NOT_READY") { host.submit(RawToolCall("app.observe", emptyMap())) }
+        validation("INVALID_DISPLAY_TARGET") { host.submit(displayObserve(9, 4L)) }
+
+        // NONE is always invalid even if backendReady=true and displayId>0.
+        capabilities.display = DisplayTarget(4L, 9, 10469, backendReady = true, engineKind = DisplayEngineKind.NONE)
+        validation("DISPLAY_NOT_READY") { host.submit(RawToolCall("app.observe", emptyMap())) }
+        validation("INVALID_DISPLAY_TARGET") { host.submit(displayObserve(9, 4L)) }
+
+        // ACCESSIBILITY with non-zero displayId or backendReady=false is rejected.
+        capabilities.display = DisplayTarget(101L, 2, 10469, backendReady = true, engineKind = DisplayEngineKind.ACCESSIBILITY)
+        validation("DISPLAY_NOT_READY") { host.submit(RawToolCall("app.observe", emptyMap())) }
+        capabilities.display = DisplayTarget(101L, 0, 10469, backendReady = false, engineKind = DisplayEngineKind.ACCESSIBILITY)
+        validation("DISPLAY_NOT_READY") { host.submit(RawToolCall("app.observe", emptyMap())) }
+
+        // ACCESSIBILITY on displayId == 0 with backendReady == true is accepted for general app tools,
+        // but rejected for virtual-display-only legacy Demo tools.
+        capabilities.display = DisplayTarget(101L, 0, 10469, backendReady = true, engineKind = DisplayEngineKind.ACCESSIBILITY)
+        validation("INVALID_DISPLAY_TARGET") { host.submit(displayObserve(9, 101L)) }
+        val pending = host.submit(RawToolCall("app.observe", emptyMap()))
+        assertEquals(HostPhase.PENDING_APPROVAL, pending.phase)
+        assertTrue(host.onAppUiDecision(notNull(pending.requestNonce), AppUiDecision.APPROVE))
+        assertEquals(HostPhase.EXECUTING, host.state().phase)
+        assertEquals(1, capabilities.prepareDisplayCalls)
+    }
+
+    @Test
     fun linuxToolUsesOnlyVerifiedGenerationAndFixedCanonicalCsv() {
         val pending = host.submit(RawToolCall("linux.count_demo_csv", emptyMap()))
         assertEquals(HostPhase.PENDING_APPROVAL, pending.phase)

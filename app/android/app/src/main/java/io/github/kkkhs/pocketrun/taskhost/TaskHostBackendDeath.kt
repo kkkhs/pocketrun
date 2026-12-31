@@ -3,7 +3,7 @@ package io.github.kkkhs.pocketrun.taskhost
 internal data class BackendDeathBinding(val requestNonce: String, val backendEpoch: String)
 
 internal fun DisplayTarget.backendEpoch(): String =
-    "display:$displayEpoch:$displayId:$packageUid"
+    "display:${engineKind.wireName}:$displayEpoch:$displayId:$packageUid"
 
 internal object TaskHostBackendDeath {
     fun binding(status: HostStatus, deadTarget: DisplayTarget): BackendDeathBinding? {

@@ -1,6 +1,7 @@
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
-import type * as Preset from '@docusaurus/preset-classic';
+import type {Options as DocsPluginOptions} from '@docusaurus/plugin-content-docs';
+import type {UserThemeConfig as ClassicThemeConfig} from '@docusaurus/theme-common';
 
 const config: Config = {
   title: 'PocketRun',
@@ -22,18 +23,18 @@ const config: Config = {
     defaultLocale: 'zh-Hans',
     locales: ['zh-Hans'],
   },
-  presets: [
+  themes: ['@docusaurus/theme-classic'],
+  plugins: [
     [
-      'classic',
+      '@docusaurus/plugin-content-docs',
       {
-        docs: {
-          routeBasePath: '/',
-          sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/kkkhs/pocketrun/edit/main/website/',
-        },
-        blog: false,
-      } satisfies Preset.Options,
+        routeBasePath: '/',
+        sidebarPath: './sidebars.ts',
+        editUrl: 'https://github.com/kkkhs/pocketrun/edit/main/website/',
+      } satisfies DocsPluginOptions,
     ],
+    '@docusaurus/plugin-sitemap',
+    '@docusaurus/plugin-svgr',
   ],
   themeConfig: {
     colorMode: {
@@ -58,7 +59,7 @@ const config: Config = {
       theme: prismThemes.github,
       darkTheme: prismThemes.dracula,
     },
-  } satisfies Preset.ThemeConfig,
+  } satisfies ClassicThemeConfig,
 };
 
 export default config;

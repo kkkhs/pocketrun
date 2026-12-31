@@ -2,6 +2,7 @@ package io.github.kkkhs.pocketrun.taskhost
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
 import io.github.kkkhs.pocketrun.LinuxDirectoryLease
@@ -11,6 +12,7 @@ import io.github.kkkhs.pocketrun.LinuxSession
 import io.github.kkkhs.pocketrun.RootfsInstaller
 import io.github.kkkhs.pocketrun.WorkspaceSession
 import io.github.kkkhs.pocketrun.AtomicSamplePublisher
+import io.github.kkkhs.pocketrun.engine.control.DeviceControlRouter
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -21,6 +23,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Call
 
 internal data class AndroidHostReadiness(
     val packageUid: Int,
@@ -29,14 +33,22 @@ internal data class AndroidHostReadiness(
     val displayReady: Boolean,
     val displayEpoch: Long?,
     val displayId: Int?,
+    val activeEngine: DisplayEngineKind = DisplayEngineKind.NONE,
+    val virtualDisplayReady: Boolean = false,
+    val virtualDisplayId: Int? = null,
+    val accessibilityReady: Boolean = false,
 )
 
 /** Actual Android/Linux adapters. No result is synthesized when a source capability is absent. */
 internal class AndroidTaskCapabilities(
     private val context: Context,
+    private val displayPort: TaskHostDisplayPort? = null,
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PocketRun-TaskHost")
     },
+    private val scheduledTaskRepository: ScheduledTaskRepository? = null,
+    private val webClient: WebSearchClient = WebSearchClient(),
+    private val onRememberPreference: ((String) -> Pair<String, Int>)? = null,
 ) : TaskCapabilities, Closeable {
     private val lock = Any()
     private val packageUid = Process.myUid()
@@ -98,11 +110,42 @@ internal class AndroidTaskCapabilities(
 
     fun readiness(): AndroidHostReadiness {
         val linux = synchronized(lock) { linuxTarget }
+        val source = if (closeCoordinator.closing) null else displayPort
+        if (source is DeviceControlRouter) {
+            val control = runCatching { source.readinessSnapshot() }.getOrNull()
+            if (control != null) {
+                val active = control.activeTarget
+                val displayReady = active.packageUid == packageUid && active.isActiveTarget()
+                return AndroidHostReadiness(
+                    packageUid = packageUid,
+                    linuxReady = linux?.verifiedLinuxSession == true,
+                    rootfsGeneration = linux?.rootfsGeneration,
+                    displayReady = displayReady,
+                    displayEpoch = active.displayEpoch.takeIf { displayReady },
+                    displayId = active.displayId.takeIf { displayReady },
+                    activeEngine = if (displayReady) control.activeEngine else DisplayEngineKind.NONE,
+                    virtualDisplayReady = control.virtualDisplayReady,
+                    virtualDisplayId = control.virtualDisplayId,
+                    accessibilityReady = control.accessibilityReady,
+                )
+            }
+        }
         val display = currentDisplayTarget()
-        return AndroidHostReadiness(packageUid, linux?.verifiedLinuxSession == true,
-            linux?.rootfsGeneration, display.backendReady,
-            display.displayEpoch.takeIf { display.backendReady },
-            display.displayId.takeIf { display.backendReady })
+        val ready = display.isActiveTarget()
+        val activeEngine = if (ready) display.engineKind else DisplayEngineKind.NONE
+        val vdReady = activeEngine == DisplayEngineKind.VIRTUAL_DISPLAY
+        return AndroidHostReadiness(
+            packageUid = packageUid,
+            linuxReady = linux?.verifiedLinuxSession == true,
+            rootfsGeneration = linux?.rootfsGeneration,
+            displayReady = ready,
+            displayEpoch = display.displayEpoch.takeIf { ready },
+            displayId = display.displayId.takeIf { ready },
+            activeEngine = activeEngine,
+            virtualDisplayReady = vdReady,
+            virtualDisplayId = display.displayId.takeIf { vdReady && it > 0 },
+            accessibilityReady = activeEngine == DisplayEngineKind.ACCESSIBILITY,
+        )
     }
 
     override fun currentDeviceInfoTarget() =
@@ -115,12 +158,11 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun currentDisplayTarget(): DisplayTarget {
-        val unavailable = DisplayTarget(0L, -1, packageUid, backendReady = false)
+        val unavailable = DisplayTarget(0L, -1, packageUid, backendReady = false, engineKind = DisplayEngineKind.NONE)
         if (closeCoordinator.closing) return unavailable
-        val source = TaskHostDisplayPortRegistry.current() ?: return unavailable
+        val source = displayPort ?: return unavailable
         return try {
-            source.snapshot().takeIf { it.packageUid == packageUid && it.backendReady &&
-                it.displayEpoch > 0 && it.displayId > 0 } ?: unavailable
+            source.snapshot().takeIf { it.packageUid == packageUid && it.isActiveTarget() } ?: unavailable
         } catch (_: Exception) {
             unavailable
         }
@@ -141,45 +183,183 @@ internal class AndroidTaskCapabilities(
         }
     }
 
+    fun findInstalledAppStore(): String? {
+        if (closeCoordinator.closing) return null
+        return runCatching {
+            val entries = loadLaunchableApps()
+            AppCatalogMatcher.detectAppStore(entries)
+        }.getOrNull()
+    }
+
+    private fun loadLaunchableApps(): List<AppCatalogEntry> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = pm.queryIntentActivities(intent, 0)
+        val seen = linkedSetOf<String>()
+        val list = mutableListOf<AppCatalogEntry>()
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName?.trim().orEmpty()
+            if (pkg.isEmpty() || !seen.add(pkg)) continue
+            val label = runCatching { info.loadLabel(pm)?.toString()?.trim().orEmpty() }
+                .getOrDefault("")
+                .replace('\n', ' ')
+                .take(48)
+            list += AppCatalogEntry(label = label, packageName = pkg)
+        }
+        return list
+    }
+
     override fun prepareListApps(expected: DeviceInfoTarget, query: String?): OwnedExecution {
         synchronized(lock) {
             check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "App-list binding changed." }
         }
         return ImmediateExecution {
-            val pm = context.packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = pm.queryIntentActivities(intent, 0)
-            val filter = query?.trim()?.lowercase().orEmpty()
-            val allApps = linkedMapOf<String, String>()
-            val matched = linkedMapOf<String, String>()
-            for (info in resolved) {
-                val pkg = info.activityInfo?.packageName?.trim().orEmpty()
-                if (pkg.isEmpty() || pkg in allApps) continue
-                val label = runCatching { info.loadLabel(pm)?.toString()?.trim().orEmpty() }
-                    .getOrDefault("")
-                    .replace('\n', ' ')
-                    .take(48)
-                val display = if (label.isNotEmpty() && label != pkg) "$label ($pkg)" else pkg
-                allApps[pkg] = display
-                if (filter.isEmpty() || display.lowercase().contains(filter)) {
-                    matched[pkg] = display
+            val entries = loadLaunchableApps()
+            val result = AppCatalogMatcher.search(entries, query)
+            val fields = linkedMapOf(
+                "source" to "android-package-manager",
+                "count" to result.returnedCount.toString(),
+                "totalInstalled" to entries.size.toString(),
+                "apps" to if (result.lines.isEmpty()) "(none)" else result.lines.joinToString("\n"),
+            )
+            val cleanQuery = query?.trim().orEmpty()
+            if (cleanQuery.isNotEmpty()) {
+                fields["query"] = cleanQuery.take(48)
+            }
+            result.appStore?.let { fields["appStore"] = it }
+            ToolResult(fields)
+        }
+    }
+
+    override fun prepareWebSearch(expected: DeviceInfoTarget, query: String, limit: Int): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Web search binding changed." }
+        }
+        return CancelableHttpExecution(worker, "WEB_SEARCH_FAILED") { registerCall ->
+            val response = webClient.search(query, limit, onCallCreated = registerCall)
+            ToolResult(
+                linkedMapOf(
+                    "query" to WebSearchClient.truncateUtf8(response.query, 240).first,
+                    "provider" to response.provider,
+                    "count" to response.items.size.toString(),
+                    "results" to response.formattedText,
+                ),
+            )
+        }
+    }
+
+    override fun prepareWebFetch(expected: DeviceInfoTarget, url: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Web fetch binding changed." }
+        }
+        return CancelableHttpExecution(worker, "WEB_FETCH_FAILED") { registerCall ->
+            val response = webClient.fetch(url, onCallCreated = registerCall)
+            ToolResult(
+                linkedMapOf(
+                    "url" to WebSearchClient.truncateUtf8(response.url, 480).first,
+                    "finalUrl" to WebSearchClient.truncateUtf8(response.finalUrl, 480).first,
+                    "statusCode" to response.statusCode.toString(),
+                    "title" to WebSearchClient.truncateUtf8(response.title, 240).first,
+                    "content" to response.content,
+                    "truncated" to response.truncated.toString(),
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleList(expected: DeviceInfoTarget): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            val now = System.currentTimeMillis()
+            val tasks = repo.list()
+            val formatted = if (tasks.isEmpty()) {
+                "(当前没有定时任务)"
+            } else {
+                tasks.joinToString("\n") { t ->
+                    val state = if (t.enabled) "已开启" else "已暂停"
+                    val sched = ScheduledTaskClock.formatScheduleLabel(t)
+                    val next = ScheduledTaskClock.formatNextRunLabel(t, now)
+                    "- id=${t.id} | title=${t.title} | schedule=$sched | state=$state | nextRun=$next | lastStatus=${t.lastStatus}"
                 }
             }
-            val chosen = if (matched.isNotEmpty() || filter.isEmpty()) matched.values.sorted() else allApps.values.sorted()
-            val out = StringBuilder()
-            var count = 0
-            for (entry in chosen) {
-                if (count >= 64) break
-                val line = if (out.isEmpty()) entry else "\n$entry"
-                if (out.toString().toByteArray(Charsets.UTF_8).size + line.toByteArray(Charsets.UTF_8).size > 3_800) break
-                out.append(line)
-                count++
-            }
-            ToolResult(linkedMapOf(
-                "source" to "android-package-manager",
-                "count" to count.toString(),
-                "apps" to if (out.isEmpty()) "(none)" else out.toString(),
-            ))
+            ToolResult(
+                linkedMapOf(
+                    "count" to tasks.size.toString(),
+                    "tasks" to WebSearchClient.truncateUtf8(formatted, 7_800).first,
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleCreate(
+        expected: DeviceInfoTarget,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+    ): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            val now = System.currentTimeMillis()
+            val task = repo.create(
+                title = title,
+                prompt = prompt,
+                scheduleKind = scheduleKind,
+                hour = hour,
+                minute = minute,
+                intervalHours = intervalHours,
+                nowMillis = now,
+            )
+            ToolResult(
+                linkedMapOf(
+                    "taskId" to task.id,
+                    "title" to task.title,
+                    "schedule" to ScheduledTaskClock.formatScheduleLabel(task),
+                    "nextRun" to ScheduledTaskClock.formatNextRunLabel(task, now),
+                    "status" to "created",
+                ),
+            )
+        }
+    }
+
+    override fun prepareScheduleDelete(expected: DeviceInfoTarget, taskId: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Schedule binding changed." }
+        }
+        val repo = scheduledTaskRepository ?: throw IllegalStateException("Scheduled tasks repository is not configured.")
+        return ImmediateExecution {
+            repo.delete(taskId)
+            ToolResult(
+                linkedMapOf(
+                    "taskId" to taskId,
+                    "status" to "deleted",
+                ),
+            )
+        }
+    }
+
+    override fun prepareMemoryRemember(expected: DeviceInfoTarget, note: String): OwnedExecution {
+        synchronized(lock) {
+            check(!closeCoordinator.closing && expected == DeviceInfoTarget(packageUid)) { "Memory binding changed." }
+        }
+        val saver = onRememberPreference ?: throw IllegalStateException("Memory saver is not configured.")
+        return ImmediateExecution {
+            val (status, totalNotes) = saver(note)
+            ToolResult(
+                linkedMapOf(
+                    "note" to WebSearchClient.truncateUtf8(note.trim(), 200).first,
+                    "status" to status,
+                    "totalNotes" to totalNotes.toString(),
+                ),
+            )
         }
     }
 
@@ -194,7 +374,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun prepareDisplay(expected: DisplayTarget, action: DisplayAction): OwnedExecution {
-        val port = TaskHostDisplayPortRegistry.current()
+        val port = displayPort
             ?: throw IllegalStateException("App-owned typed-Binder display backend is not ready.")
         check(port.snapshot() == expected && expected.packageUid == packageUid && expected.backendReady) {
             "Typed-Binder display target changed."
@@ -225,7 +405,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun currentDemoObservation(expected: DisplayTarget): DemoObservation {
-        val port = checkNotNull(TaskHostDisplayPortRegistry.current()) { "Owned Demo backend is unavailable." }
+        val port = checkNotNull(displayPort) { "Owned Demo backend is unavailable." }
         check(port.snapshot() == expected && expected.packageUid == packageUid)
         return port.observeDemo(expected)
     }
@@ -355,7 +535,7 @@ internal class AndroidTaskCapabilities(
     }
 
     override fun prepareCompleteDisplay(expected: DisplayTarget, action: DisplayAction, skipInput: () -> Boolean): OwnedExecution {
-        val port = checkNotNull(TaskHostDisplayPortRegistry.current()) { "Owned Demo backend is unavailable." }
+        val port = checkNotNull(displayPort) { "Owned Demo backend is unavailable." }
         check(port.snapshot() == expected && expected.packageUid == packageUid && expected.backendReady)
         return DisplayExecution(port, expected, action, worker, skipInput)
     }
@@ -437,7 +617,8 @@ internal class AndroidTaskCapabilities(
                 if (cmd != null) {
                     var shellRes: LinuxSession.ShellResult? = null
                     val outcome = try {
-                        shellRes = session.runShell(operation, cmd, execution.shellTimeoutMillis ?: 10_000L)
+                        val resolvFile = writeResolvConfSafely()
+                        shellRes = session.runShell(operation, cmd, execution.shellTimeoutMillis ?: 10_000L, resolvFile)
                         linuxShellOutcome(checkNotNull(shellRes))
                     } catch (error: Throwable) {
                         ExecutionOutcome.Failure("LINUX_SHELL_ERROR", error.message.orEmpty().take(256))
@@ -465,6 +646,27 @@ internal class AndroidTaskCapabilities(
             throw error
         }
     }
+
+    private fun writeResolvConfSafely(): File? = runCatching {
+        val dnsServers = LinkedHashSet<String>()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val linkProps = if (activeNetwork != null) cm.getLinkProperties(activeNetwork) else null
+        linkProps?.dnsServers?.forEach { addr ->
+            val host = addr.hostAddress?.substringBefore('%')?.trim().orEmpty()
+            if (host.isNotEmpty() && host.matches(Regex("[0-9a-fA-F.:]+"))) {
+                dnsServers += host
+            }
+        }
+        if (dnsServers.isEmpty()) {
+            dnsServers += listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
+        }
+        val linuxDir = File(files, "linux").apply { mkdirs() }
+        val resolvFile = File(linuxDir, "resolv.conf")
+        val content = dnsServers.joinToString("\n", postfix = "\n") { "nameserver $it" }
+        resolvFile.writeText(content, Charsets.UTF_8)
+        resolvFile
+    }.getOrNull()
 
     private fun closeLinux(execution: LinuxCountExecution) {
         val session: LinuxSession?
@@ -552,6 +754,53 @@ internal class AndroidTaskCapabilities(
             })
         }
         override fun close() { closed.set(true) }
+    }
+
+    private class CancelableHttpExecution(
+        private val worker: ExecutorService,
+        private val failureCode: String,
+        private val work: ((Call) -> Unit) -> ToolResult,
+    ) : OwnedExecution {
+        private val cancelled = AtomicBoolean(false)
+        private val started = AtomicBoolean(false)
+        private val activeCall = AtomicReference<Call?>(null)
+        private val done = CountDownLatch(1)
+
+        override fun start(completion: (ExecutionOutcome) -> Unit) {
+            check(started.compareAndSet(false, true) && !cancelled.get()) { "HTTP execution is stale." }
+            try {
+                worker.execute {
+                    val outcome = try {
+                        check(!cancelled.get()) { "Request was cancelled." }
+                        val result = work { call ->
+                            activeCall.set(call)
+                            if (cancelled.get()) call.cancel()
+                        }
+                        check(!cancelled.get()) { "Request was cancelled." }
+                        ExecutionOutcome.Success(result)
+                    } catch (error: Exception) {
+                        val code = if (error is ToolValidationException) error.code else failureCode
+                        ExecutionOutcome.Failure(code, error.message.orEmpty().take(256))
+                    } finally {
+                        activeCall.set(null)
+                    }
+                    done.countDown()
+                    completion(outcome)
+                }
+            } catch (error: RejectedExecutionException) {
+                done.countDown()
+                throw error
+            }
+        }
+
+        override fun close() {
+            cancelled.set(true)
+            activeCall.getAndSet(null)?.cancel()
+            if (!started.get()) return
+            if (!done.await(3_000L, TimeUnit.MILLISECONDS)) {
+                throw IOException("HTTP operation cleanup did not settle.")
+            }
+        }
     }
 
     internal class DisplayExecution(

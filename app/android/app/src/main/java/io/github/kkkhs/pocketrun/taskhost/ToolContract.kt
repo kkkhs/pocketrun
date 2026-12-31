@@ -20,6 +20,12 @@ enum class PocketRunTool(val wireName: String) {
     APP_SWIPE("app.swipe"),
     APP_INPUT_TEXT("app.input_text"),
     APP_PRESS_KEY("app.press_key"),
+    WEB_SEARCH("web.search"),
+    WEB_FETCH("web.fetch"),
+    SCHEDULE_LIST("schedule.list"),
+    SCHEDULE_CREATE("schedule.create"),
+    SCHEDULE_DELETE("schedule.delete"),
+    MEMORY_REMEMBER("memory.remember"),
     ANDROID_VIRTUAL_DISPLAY("android.virtual_display_observe_or_demo_input");
 
     companion object {
@@ -109,6 +115,43 @@ internal sealed interface ParsedAction {
     data class AppPressKey(val key: String) : ParsedAction {
         override val tool = PocketRunTool.APP_PRESS_KEY
         override val approvalRequired = true
+    }
+
+    data class WebSearch(val query: String, val limit: Int) : ParsedAction {
+        override val tool = PocketRunTool.WEB_SEARCH
+        override val approvalRequired = false
+    }
+
+    data class WebFetch(val url: String) : ParsedAction {
+        override val tool = PocketRunTool.WEB_FETCH
+        override val approvalRequired = false
+    }
+
+    data object ScheduleList : ParsedAction {
+        override val tool = PocketRunTool.SCHEDULE_LIST
+        override val approvalRequired = false
+    }
+
+    data class ScheduleCreate(
+        val title: String,
+        val prompt: String,
+        val scheduleKind: ScheduleKind,
+        val hour: Int,
+        val minute: Int,
+        val intervalHours: Int,
+    ) : ParsedAction {
+        override val tool = PocketRunTool.SCHEDULE_CREATE
+        override val approvalRequired = true
+    }
+
+    data class ScheduleDelete(val taskId: String) : ParsedAction {
+        override val tool = PocketRunTool.SCHEDULE_DELETE
+        override val approvalRequired = true
+    }
+
+    data class MemoryRemember(val note: String) : ParsedAction {
+        override val tool = PocketRunTool.MEMORY_REMEMBER
+        override val approvalRequired = false
     }
 
     sealed interface Display : ParsedAction {
@@ -283,6 +326,62 @@ internal object ToolSchema {
                 val key = strictString(copied, "key", 16).uppercase()
                 reject(key in ALLOWED_APP_KEYS, "INVALID_KEY", "Unsupported key name.")
                 ParsedAction.AppPressKey(key)
+            }
+            PocketRunTool.WEB_SEARCH -> {
+                val allowed = if (copied.containsKey("limit")) setOf("query", "limit") else setOf("query")
+                exactKeys(copied, allowed)
+                val query = strictString(copied, "query", 200).trim()
+                reject(query.isNotEmpty() && !query.contains('\u0000'), "INVALID_QUERY", "Search query must be non-empty UTF-8 text.")
+                val limit = if (copied.containsKey("limit")) strictInt(copied, "limit") else WebSearchClient.DEFAULT_LIMIT
+                reject(limit in 1..WebSearchClient.MAX_LIMIT, "INVALID_LIMIT", "limit must be between 1 and ${WebSearchClient.MAX_LIMIT}.")
+                ParsedAction.WebSearch(query, limit)
+            }
+            PocketRunTool.WEB_FETCH -> {
+                exactKeys(copied, setOf("url"))
+                val url = strictString(copied, "url", 512).trim()
+                val validated = WebSearchClient.validatePublicHttpsUrl(url)
+                ParsedAction.WebFetch(validated.toString())
+            }
+            PocketRunTool.SCHEDULE_LIST -> {
+                exactKeys(copied, emptySet())
+                ParsedAction.ScheduleList
+            }
+            PocketRunTool.SCHEDULE_CREATE -> {
+                val allowed = linkedSetOf("title", "prompt", "schedule_type")
+                if (copied.containsKey("hour")) allowed += "hour"
+                if (copied.containsKey("minute")) allowed += "minute"
+                if (copied.containsKey("interval_hours")) allowed += "interval_hours"
+                exactKeys(copied, allowed)
+                val title = strictString(copied, "title", ScheduledTaskCodec.MAX_TITLE_BYTES).trim()
+                val prompt = strictString(copied, "prompt", ScheduledTaskCodec.MAX_PROMPT_BYTES).trim()
+                val kindRaw = strictString(copied, "schedule_type", 24).trim().lowercase()
+                val kind = runCatching { ScheduleKind.fromWireName(kindRaw) }
+                    .getOrElse { throw ToolValidationException("INVALID_SCHEDULE_KIND", "schedule_type must be daily, interval_hours, or once.") }
+                reject(title.isNotEmpty() && !title.contains('\u0000'), "INVALID_TITLE", "Task title must be non-empty.")
+                reject(prompt.isNotEmpty() && !prompt.contains('\u0000'), "INVALID_PROMPT", "Task prompt must be non-empty.")
+                val hour = if (copied.containsKey("hour")) strictInt(copied, "hour") else 8
+                val minute = if (copied.containsKey("minute")) strictInt(copied, "minute") else 0
+                val intervalHours = if (copied.containsKey("interval_hours")) strictInt(copied, "interval_hours") else 4
+                reject(hour in 0..23, "INVALID_SCHEDULE_TIME", "hour must be between 0 and 23.")
+                reject(minute in 0..59, "INVALID_SCHEDULE_TIME", "minute must be between 0 and 59.")
+                reject(intervalHours in 1..24, "INVALID_SCHEDULE_TIME", "interval_hours must be between 1 and 24.")
+                ParsedAction.ScheduleCreate(title, prompt, kind, hour, minute, intervalHours)
+            }
+            PocketRunTool.SCHEDULE_DELETE -> {
+                exactKeys(copied, setOf("task_id"))
+                val taskId = strictString(copied, "task_id", 64).trim()
+                reject(taskId.matches(Regex("sched_[a-f0-9]{16}")), "INVALID_TASK_ID", "Invalid scheduled task ID.")
+                ParsedAction.ScheduleDelete(taskId)
+            }
+            PocketRunTool.MEMORY_REMEMBER -> {
+                exactKeys(copied, setOf("note"))
+                val note = strictString(copied, "note", 200).trim()
+                reject(
+                    note.isNotEmpty() && note.none { it.code < 0x20 && it != '\n' && it != '\t' },
+                    "INVALID_MEMORY_NOTE",
+                    "Memory note must be non-empty concise text.",
+                )
+                ParsedAction.MemoryRemember(note)
             }
             PocketRunTool.ANDROID_VIRTUAL_DISPLAY -> parseDisplay(copied)
         }

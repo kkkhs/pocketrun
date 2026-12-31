@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- PocketRun Logo B2 (双屏星轨): Larger twin phone screens + larger 4-point star, safe inside 66dp circle -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.89"
+        android:scaleY="0.89"
+        android:translateX="-0.4"
+        android:translateY="-0.4">
+        <!-- Back phone screen (royal electric cobalt) -->
+        <group
+            android:pivotX="45.2"
+            android:pivotY="52.0"
+            android:rotation="-11.5">
+            <path
+                android:pathData="M36.1,26.7 L54.3,26.7 A6.2,6.2 0 0,1 60.5,32.9 L60.5,71.1 A6.2,6.2 0 0,1 54.3,77.3 L36.1,77.3 A6.2,6.2 0 0,1 29.9,71.1 L29.9,32.9 A6.2,6.2 0 0,1 36.1,26.7 Z"
+                android:strokeColor="#A693B4FF"
+                android:strokeWidth="0.85">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:startX="28"
+                        android:startY="24"
+                        android:endX="58"
+                        android:endY="80"
+                        android:type="linear">
+                        <item android:offset="0" android:color="#FF335BFF" />
+                        <item android:offset="0.52" android:color="#FF1E40D8" />
+                        <item android:offset="1" android:color="#FF142C9E" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+
+        <!-- Front phone twin (vivid frosted azure-ice glass) -->
+        <group
+            android:pivotX="62.8"
+            android:pivotY="56.0"
+            android:rotation="11.5">
+            <path
+                android:pathData="M53.7,30.7 L71.9,30.7 A6.2,6.2 0 0,1 78.1,36.9 L78.1,75.1 A6.2,6.2 0 0,1 71.9,81.3 L53.7,81.3 A6.2,6.2 0 0,1 47.5,75.1 L47.5,36.9 A6.2,6.2 0 0,1 53.7,30.7 Z"
+                android:strokeColor="#D9FFFFFF"
+                android:strokeWidth="1.0">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:startX="46"
+                        android:startY="28"
+                        android:endX="80"
+                        android:endY="82"
+                        android:type="linear">
+                        <item android:offset="0" android:color="#E687C7FF" />
+                        <item android:offset="0.50" android:color="#DB4FA3FA" />
+                        <item android:offset="1" android:color="#D62F7CEB" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+
+        <!-- Soft luminous star glow -->
+        <path android:pathData="M54.2,37.0 A17,17 0 1,0 54.2,71.0 A17,17 0 1,0 54.2,37.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:centerX="54.2"
+                    android:centerY="54.0"
+                    android:gradientRadius="17"
+                    android:type="radial">
+                    <item android:offset="0" android:color="#BFFFFFFF" />
+                    <item android:offset="0.45" android:color="#47D8EEFF" />
+                    <item android:offset="1" android:color="#0060A5FA" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Larger crisp 4-point AI star bridging both screens -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M54.2,41.0 C55.05,49.1 57.3,53.15 65.2,54.0 C57.3,54.85 55.05,58.9 54.2,67.0 C53.35,58.9 51.1,54.85 43.2,54.0 C51.1,53.15 53.35,49.1 54.2,41.0 Z" />
+    </group>
+</vector>

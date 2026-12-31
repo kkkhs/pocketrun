@@ -18,12 +18,35 @@ data class LinuxTarget(
     val backendAlive: Boolean,
 )
 
+enum class DisplayEngineKind(val wireName: String) {
+    NONE("none"),
+    VIRTUAL_DISPLAY("virtual_display"),
+    ACCESSIBILITY("accessibility");
+}
+
 data class DisplayTarget(
     val displayEpoch: Long,
     val displayId: Int,
     val packageUid: Int,
     val backendReady: Boolean,
-)
+    val engineKind: DisplayEngineKind = if (backendReady && displayId > 0) {
+        DisplayEngineKind.VIRTUAL_DISPLAY
+    } else {
+        DisplayEngineKind.NONE
+    },
+) {
+    /**
+     * Explicit engine-aware target validity invariant:
+     * - VIRTUAL_DISPLAY strictly requires positive displayId (never degrades to main display 0).
+     * - ACCESSIBILITY binds to the standard main display (displayId == 0) when connected.
+     * - NONE is always inactive.
+     */
+    fun isActiveTarget(): Boolean = backendReady && displayEpoch > 0L && when (engineKind) {
+        DisplayEngineKind.VIRTUAL_DISPLAY -> displayId > 0
+        DisplayEngineKind.ACCESSIBILITY -> displayId == 0
+        DisplayEngineKind.NONE -> false
+    }
+}
 
 data class WorkspaceTarget(val packageUid: Int, val root: Path, val inputDigest: String)
 
@@ -109,6 +132,31 @@ interface TaskCapabilities {
 
     fun prepareListApps(expected: DeviceInfoTarget, query: String?): OwnedExecution =
         throw UnsupportedOperationException("Installed apps query unavailable.")
+
+    fun prepareWebSearch(expected: DeviceInfoTarget, query: String, limit: Int): OwnedExecution =
+        throw UnsupportedOperationException("Web search unavailable.")
+
+    fun prepareWebFetch(expected: DeviceInfoTarget, url: String): OwnedExecution =
+        throw UnsupportedOperationException("Web fetch unavailable.")
+
+    fun prepareScheduleList(expected: DeviceInfoTarget): OwnedExecution =
+        throw UnsupportedOperationException("Scheduled task listing unavailable.")
+
+    fun prepareScheduleCreate(
+        expected: DeviceInfoTarget,
+        title: String,
+        prompt: String,
+        scheduleKind: ScheduleKind,
+        hour: Int,
+        minute: Int,
+        intervalHours: Int,
+    ): OwnedExecution = throw UnsupportedOperationException("Scheduled task creation unavailable.")
+
+    fun prepareScheduleDelete(expected: DeviceInfoTarget, taskId: String): OwnedExecution =
+        throw UnsupportedOperationException("Scheduled task deletion unavailable.")
+
+    fun prepareMemoryRemember(expected: DeviceInfoTarget, note: String): OwnedExecution =
+        throw UnsupportedOperationException("Auto memory save unavailable.")
 }
 
 sealed interface DisplayAction {

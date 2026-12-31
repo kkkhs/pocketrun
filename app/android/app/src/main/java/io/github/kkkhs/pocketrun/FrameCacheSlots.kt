@@ -3,7 +3,7 @@ package io.github.kkkhs.pocketrun
 import java.io.File
 import java.io.IOException
 
-/** Two bounded cache slots: DisplayPanel replacement can never delete TaskHost's published frame. */
+/** Two bounded cache slots: virtual display preview replacement can never delete TaskHost's published frame. */
 internal class FrameCacheSlots {
     private var displayFile: File? = null
     private var taskHostFile: File? = null

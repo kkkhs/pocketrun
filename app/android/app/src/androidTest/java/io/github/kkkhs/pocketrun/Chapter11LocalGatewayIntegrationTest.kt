@@ -23,8 +23,10 @@ class Chapter11LocalGatewayIntegrationTest {
     @Test fun productionTransportReplaysTwoToolTurns() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("pocketrunLocalGateway") == "true")
         assertTrue(BuildConfig.DEBUG)
-        val credential = ModelCredential(ModelSettings("http://127.0.0.1:8790", "claude-doubao-seed-2-1-turbo"),
-            "pocketrun-local-sdk-check")
+        val credential = ModelCredential(
+            ModelSettings("http://127.0.0.1:8790", "claude-doubao-seed-2-1-turbo", debugBuild = BuildConfig.DEBUG),
+            "pocketrun-local-sdk-check",
+        )
         val history = mutableListOf(MessageParam.ofUser(
             "Protocol check with synthetic observations, not device acceptance: first call ONLY android_device_info. " +
                 "After receiving its result call ONLY linux_count_demo_csv in a separate turn, then summarize. " +
@@ -67,8 +69,10 @@ class Chapter11LocalGatewayIntegrationTest {
     @Test fun productionTransportReceivesRealModelToolTurn() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("pocketrunLocalGateway") == "true")
         assertTrue(BuildConfig.DEBUG)
-        val credential = ModelCredential(ModelSettings("http://127.0.0.1:8790", "claude-doubao-seed-2-1-turbo"),
-            "pocketrun-local-sdk-check")
+        val credential = ModelCredential(
+            ModelSettings("http://127.0.0.1:8790", "claude-doubao-seed-2-1-turbo", debugBuild = BuildConfig.DEBUG),
+            "pocketrun-local-sdk-check",
+        )
         AnthropicModelTransport(credential).use { transport ->
             val done = CountDownLatch(1)
             var result: Result<Message>? = null

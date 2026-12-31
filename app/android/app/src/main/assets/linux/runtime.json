@@ -5,12 +5,12 @@
   "artifacts": [
     {
       "name": "libproot.so",
-      "sha256": "fab33311684895a2818abe2ce616bda06d352babc3602b702901f4b4893cda19",
-      "bytes": 336264
+      "sha256": "4f418c484a64ed15773af6a7cc812b8844fe63f8885fc2281078f2bd63febce5",
+      "bytes": 336000
     },
     {
       "name": "libproot_loader.so",
-      "sha256": "1396d5c21670602730b02c25b0d723c606a6d6f4d23c7e77cac4b6bdd70cd555",
+      "sha256": "fc168f9be0913ffe1dd940bc82d1064c56ae6d2554bd546f01d2a69384f8b67d",
       "bytes": 3000
     },
     {

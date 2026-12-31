@@ -55,7 +55,7 @@ object Chapter13PublicationBoundaryObserver {
             val nativeDirectory = File(apk.parentFile, "lib/arm64").canonicalFile
             check(checkNotNull(System.getProperty("java.library.path")).split(File.pathSeparator)
                 .any { File(it).canonicalFile == nativeDirectory })
-            val nativeLibrary = File(nativeDirectory, "libpocketrun_pty.so")
+            val nativeLibrary = File(nativeDirectory, "libpocketrun_fs.so")
             check(OsConstants.S_ISREG(Os.lstat(nativeLibrary.path).st_mode) && !nativeLibrary.canWrite())
 
             stage = "identity"

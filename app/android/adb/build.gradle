@@ -1,39 +1,47 @@
-apply plugin: 'com.android.library'
-apply plugin: 'org.jetbrains.kotlin.android'
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.library)
+}
 
 android {
-    namespace 'io.github.kkkhs.pocketrun.adb'
-    compileSdk rootProject.ext.compileSdkVersion
-    ndkVersion rootProject.ext.ndkVersion
+    namespace = 'io.github.kkkhs.pocketrun.adb'
+    compileSdk = libs.versions.compileSdk.get().toInteger()
+    ndkVersion = libs.versions.ndk.get()
     defaultConfig {
-        minSdk 24
+        minSdk = libs.versions.minSdk.get().toInteger()
         consumerProguardFiles 'consumer-rules.pro'
         externalNativeBuild {
             cmake { arguments '-DANDROID_STL=none' }
         }
     }
-    buildFeatures { prefab true }
+    buildFeatures {
+        prefab = true
+    }
     externalNativeBuild {
         cmake {
-            path 'src/main/cpp/CMakeLists.txt'
-            version '3.22.1'
+            path = file('src/main/cpp/CMakeLists.txt')
+            version = libs.versions.cmake.get()
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = '17' }
 }
 
-repositories { google(); mavenCentral() }
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
 
 dependencies {
-    implementation 'io.github.vvb2060.ndk:boringssl:20250114'
-    implementation 'org.lsposed.libcxx:libcxx:27.0.12077973'
-    implementation 'org.conscrypt:conscrypt-android:2.5.3'
-    implementation 'org.bouncycastle:bcpkix-jdk18on:1.80'
-    implementation 'org.bouncycastle:bcprov-jdk18on:1.80'
-    implementation 'org.bouncycastle:bcutil-jdk18on:1.80'
-    testImplementation 'junit:junit:4.13.2'
+    implementation(libs.ndk.boringssl)
+    implementation(libs.lsposed.libcxx)
+    implementation(libs.conscrypt.android)
+    implementation(libs.bouncycastle.bcpkix)
+    implementation(libs.bouncycastle.bcprov)
+    implementation(libs.bouncycastle.bcutil)
+    testImplementation(libs.junit)
 }
