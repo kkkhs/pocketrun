@@ -39,6 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,14 +135,17 @@ internal fun TasksScreenContent(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surfaceAlt)
-                    .padding(3.dp),
+                    .padding(3.dp)
+                    .semantics { testTagsAsResourceId = true },
             ) {
                 MissionTabPill(
                     label = if (state.pendingCount > 0) "今日动态 (${state.pendingCount})" else "今日动态",
                     selected = state.activeTab == MissionTab.INBOX,
                     hasDot = state.unreadCount > 0,
                     colors = colors,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tasks_tab_inbox"),
                     onClick = { onAction(TasksAction.SelectTab(MissionTab.INBOX)) },
                 )
                 MissionTabPill(
@@ -147,7 +153,9 @@ internal fun TasksScreenContent(
                     selected = state.activeTab == MissionTab.SCHEDULES,
                     hasDot = false,
                     colors = colors,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("tasks_tab_schedules"),
                     onClick = { onAction(TasksAction.SelectTab(MissionTab.SCHEDULES)) },
                 )
             }

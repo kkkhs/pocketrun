@@ -2,6 +2,7 @@ package io.github.kkkhs.pocketrun
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,6 +41,8 @@ class ComposeEmulatorSmokeTest {
                 mkdirs()
             }
         }
+        runShellCommand("rm -rf $PERSISTED_SCREENSHOT_DIR")
+        runShellCommand("mkdir -p $PERSISTED_SCREENSHOT_DIR")
     }
 
     @Test
@@ -95,15 +98,18 @@ class ComposeEmulatorSmokeTest {
             )
             assertNotNull(
                 "Tasks screen must expose Schedules tab",
-                device.wait(Until.findObject(By.textContains("定时助手")), UI_TIMEOUT_MS),
+                device.wait(Until.findObject(By.res("tasks_tab_schedules")), UI_TIMEOUT_MS),
             )
             capturedFiles += captureScreen("04-tasks-screen")
 
-            device.findObject(By.textContains("定时助手")).click()
+            val schedulesTab = device.wait(Until.findObject(By.res("tasks_tab_schedules")), UI_TIMEOUT_MS)
+            assertNotNull("Schedules tab must remain reachable before click", schedulesTab)
+            schedulesTab!!.click()
             assertTrue(
                 "Schedules tab must display built-in templates section",
                 device.wait(Until.hasObject(By.text("一键启用常用定时助手")), UI_TIMEOUT_MS),
             )
+            capturedFiles += captureScreen("04b-tasks-schedules")
 
             // Return to Chat via system back
             device.pressBack()
@@ -124,18 +130,11 @@ class ComposeEmulatorSmokeTest {
         }
 
         assertTrue(
-            "Expected at least 3 core screen captures (Chat, Tasks, Settings), got ${capturedFiles.size}",
-            capturedFiles.size >= 3,
+            "Expected at least 4 core screen captures (Chat, Tasks Inbox, Tasks Schedules, Settings), got ${capturedFiles.size}",
+            capturedFiles.size >= 4,
         )
         for (file in capturedFiles) {
-            assertTrue("Screenshot missing: ${file.absolutePath}", file.isFile)
-            assertTrue("Screenshot unexpectedly tiny (${file.length()} B): ${file.name}", file.length() > 1024L)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            assertTrue(
-                "Decoded PNG dimensions invalid for ${file.name}: ${bounds.outWidth}x${bounds.outHeight}",
-                bounds.outWidth > 0 && bounds.outHeight > 0,
-            )
+            assertValidLocalPng(file)
         }
     }
 
@@ -154,11 +153,53 @@ class ComposeEmulatorSmokeTest {
         } finally {
             bitmap?.recycle()
         }
+        assertValidLocalPng(target)
+        persistScreenshotForHostPull(target, name)
         return target
+    }
+
+    private fun assertValidLocalPng(file: File) {
+        assertTrue("Screenshot missing: ${file.absolutePath}", file.isFile)
+        assertTrue("Screenshot unexpectedly tiny (${file.length()} B): ${file.name}", file.length() > MIN_PNG_BYTES)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        assertTrue(
+            "Decoded PNG dimensions invalid for ${file.name}: ${bounds.outWidth}x${bounds.outHeight}",
+            bounds.outWidth > 0 && bounds.outHeight > 0,
+        )
+    }
+
+    private fun persistScreenshotForHostPull(source: File, name: String) {
+        val persistedPath = "$PERSISTED_SCREENSHOT_DIR/$name.png"
+        runShellCommand("mkdir -p $PERSISTED_SCREENSHOT_DIR")
+        runCatching { runShellCommand("cp ${source.absolutePath} $persistedPath") }
+        var persistedBytes = readRemoteFileSize(persistedPath)
+        if (persistedBytes <= MIN_PNG_BYTES) {
+            runShellCommand("screencap -p $persistedPath")
+            persistedBytes = readRemoteFileSize(persistedPath)
+        }
+        assertTrue(
+            "Persisted emulator screenshot missing or tiny ($persistedBytes B): $persistedPath",
+            persistedBytes > MIN_PNG_BYTES,
+        )
+    }
+
+    private fun readRemoteFileSize(remotePath: String): Long {
+        val output = runShellCommand("wc -c $remotePath").trim()
+        return output.split(Regex("\\s+")).firstOrNull()?.toLongOrNull() ?: 0L
+    }
+
+    private fun runShellCommand(command: String): String {
+        val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            input.readBytes().toString(Charsets.UTF_8)
+        }
     }
 
     companion object {
         private const val SCREENSHOT_DIR_NAME = "emulator-screenshots"
+        private const val PERSISTED_SCREENSHOT_DIR = "/data/local/tmp/pocketrun-emulator-screenshots"
+        private const val MIN_PNG_BYTES = 1024L
         private const val LAUNCH_TIMEOUT_MS = 15_000L
         private const val UI_TIMEOUT_MS = 8_000L
         private const val IDLE_TIMEOUT_MS = 3_000L

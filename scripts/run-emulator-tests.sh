@@ -30,14 +30,32 @@ case "$ABI" in
       io.github.kkkhs.pocketrun.ComposeEmulatorSmokeTest
     )
     TEST_CLASSES="$(IFS=,; echo "${CLASSES[*]}")"
+    SCREENSHOT_REMOTE_DIR="/data/local/tmp/pocketrun-emulator-screenshots"
+    SCREENSHOT_LOCAL_DIR="app/build/outputs/emulator-screenshots"
+    adb shell rm -rf "$SCREENSHOT_REMOTE_DIR"
     TEST_EXIT=0
     ./gradlew :app:connectedDebugAndroidTest \
       -PpocketrunAbis=x86_64 \
       -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASSES" \
       --max-workers=2 --no-daemon --console=plain || TEST_EXIT=$?
-    mkdir -p app/build/outputs/emulator-screenshots
-    adb pull /sdcard/Android/data/io.github.kkkhs.pocketrun/cache/emulator-screenshots/. app/build/outputs/emulator-screenshots/ || true
-    ls -la app/build/outputs/emulator-screenshots/ || true
+    rm -rf "$SCREENSHOT_LOCAL_DIR"
+    mkdir -p "$SCREENSHOT_LOCAL_DIR"
+    adb pull "$SCREENSHOT_REMOTE_DIR/." "$SCREENSHOT_LOCAL_DIR/" || true
+    ls -la "$SCREENSHOT_LOCAL_DIR/" || true
+    adb shell rm -rf "$SCREENSHOT_REMOTE_DIR" || true
+    if [ "$TEST_EXIT" -eq 0 ]; then
+      PNG_COUNT=0
+      for png in "$SCREENSHOT_LOCAL_DIR"/*.png; do
+        if [ -f "$png" ] && [ -s "$png" ]; then
+          PNG_COUNT=$((PNG_COUNT + 1))
+        fi
+      done
+      if [ "$PNG_COUNT" -lt 3 ]; then
+        echo "ERROR: Expected at least 3 non-empty PNG screenshots in $SCREENSHOT_LOCAL_DIR/, found $PNG_COUNT" >&2
+        exit 1
+      fi
+      echo "Verified $PNG_COUNT non-empty PNG screenshots in $SCREENSHOT_LOCAL_DIR/."
+    fi
     exit "$TEST_EXIT"
     ;;
   arm64-v8a)
